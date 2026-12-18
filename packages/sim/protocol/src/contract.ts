@@ -65,8 +65,84 @@ export interface SimSettings {
   /** Use the phantom's B0 / B1 maps. */
   b0?: boolean
   b1?: boolean
-  /** Axial slice of a 3D phantom for a 2D sequence, in mm from the phantom's centre (MRzero). */
+  /**
+   * 2D sequence on a 3D phantom (both engines): position in mm from the phantom's centre along the
+   * slice normal of `orientation`. Default (engine-side): the middle of the brain.
+   */
   slice?: number
+  /** Slice orientation; default axial. See {@link SLICE_ORIENTATIONS} for the axes. */
+  orientation?: SliceOrientation
+  /**
+   * Side in mm of the centred square in-plane region of the phantom that is simulated; > 0. Default
+   * the whole phantom; engines clamp it to the phantom extent.
+   */
+  fov?: number
+}
+
+/** Slice orientations, in the order a picker lists them. */
+export const SLICE_ORIENTATION_IDS = ['axial', 'coronal', 'sagittal'] as const
+export type SliceOrientation = typeof SLICE_ORIENTATION_IDS[number]
+
+/** A phantom axis index: phantom arrays are `[x, y, z]`. */
+export type PhantomAxis = 0 | 1 | 2
+
+/**
+ * The one place that knows which phantom axes a slice orientation uses: `normal` is the axis the
+ * slice position runs along, `inPlane` the axes `[u, v]` of the slice (u is the column axis, v the row axis).
+ */
+export const SLICE_ORIENTATIONS: Record<SliceOrientation, { normal: PhantomAxis; inPlane: readonly [PhantomAxis, PhantomAxis] }> = {
+  axial: { normal: 2, inPlane: [0, 1] },
+  coronal: { normal: 1, inPlane: [0, 2] },
+  sagittal: { normal: 0, inPlane: [1, 2] },
+}
+
+/** Raw `slice`, `orientation` and `fov` values as they arrive from a query string, a tool call or an engine request. */
+export interface RawSliceSettings {
+  slice?: unknown
+  orientation?: unknown
+  fov?: unknown
+}
+
+const blank = (value: unknown): boolean => value === undefined || value === null || value === ''
+
+function finiteNumber(name: string, value: unknown): number {
+  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
+  if (!Number.isFinite(n)) throw new Error(`${name} must be a number in mm, got ${JSON.stringify(value)}`)
+  return n
+}
+
+/**
+ * The only validator of the three slice settings. Blank values (undefined, null, empty string) mean
+ * "engine default" and are left out of the result.
+ * @param raw - the raw values; numbers or numeric strings for `slice` and `fov`.
+ * @returns the settings that were given.
+ * @throws Error naming the first bad value.
+ */
+export function parseSliceSettings(raw: RawSliceSettings): Pick<SimSettings, 'slice' | 'orientation' | 'fov'> {
+  const out: Pick<SimSettings, 'slice' | 'orientation' | 'fov'> = {}
+  if (!blank(raw.slice)) out.slice = finiteNumber('slice', raw.slice)
+  if (!blank(raw.orientation)) {
+    const orientation = SLICE_ORIENTATION_IDS.find(id => id === raw.orientation)
+    if (orientation === undefined) throw new Error(`orientation must be one of ${SLICE_ORIENTATION_IDS.join(', ')}, got ${JSON.stringify(raw.orientation)}`)
+    out.orientation = orientation
+  }
+  if (!blank(raw.fov)) {
+    const fov = finiteNumber('fov', raw.fov)
+    if (!(fov > 0)) throw new Error(`fov must be greater than 0 mm, got ${fov}`)
+    out.fov = fov
+  }
+  return out
+}
+
+/** The slice an engine cut out of a 3D phantom. */
+export interface AppliedSlice {
+  orientation: SliceOrientation
+  /** mm from the phantom centre along the slice normal: the centre of the slab cut. */
+  position: number
+  /** Thickness of the slab in mm. */
+  thickness: number
+  /** In-plane size in mm along u and v (see {@link SLICE_ORIENTATIONS}). */
+  fov: [number, number]
 }
 
 /** One library entry as sent to an engine: the pulseq-cest YAML text, unchanged. */
@@ -104,8 +180,8 @@ export const IMAGE_PARTS: readonly ImagePart[] = ['image', 'kspace', 'signal']
  * Stored arrays of a spectrum result, all float32. `spectrum` is `[3, n]` with rows offset (ppm),
  * Z = Mz / M0 and MTRasym (NaN where the mirrored offset was not measured), in acquisition order.
  * A phantom with tissue maps adds `tissues`, Z per tissue `[T, n]` (same offsets), and `maps`, the
- * proton-density-weighted tissue fractions `[T, nz, ny, nx]`; tissues in `SpectrumStats.tissues`
- * order. A voxel's Z is sum_t(maps[t] * tissues[t]) / sum_t(maps[t]).
+ * proton-density-weighted tissue fractions `[T, nz, ny, nx]`, or `[T, 1, nv, nu]` for a result
+ * with an applied `slice` (v rows, u columns); tissues in `SpectrumStats.tissues` order. A voxel's Z is sum_t(maps[t] * tissues[t]) / sum_t(maps[t]).
  */
 export type SpectrumPart = 'spectrum' | 'tissues' | 'maps'
 export type SimPart = ImagePart | SpectrumPart
@@ -188,6 +264,8 @@ interface ReplyCommon {
   phantomHash: string
   /** Present when the engine was sent `params`. */
   params?: AppliedParams
+  /** Present when the engine cut one slice out of a 3D phantom; a whole-volume result has none. */
+  slice?: AppliedSlice
 }
 
 /** `simulate` result of an imaging engine. */
@@ -255,10 +333,19 @@ export function parseSimulateReply(value: unknown): SimulateReply {
     if (!isObject(grid) || typeof grid.nx !== 'number' || typeof grid.ny !== 'number') throw new Error('simulate returned no valid grid')
   }
   if (value.params !== undefined) parseAppliedParams(value.params)
+  if (value.slice !== undefined) parseAppliedSlice(value.slice)
   return {
     warnings: [], timing: {}, device: 'unknown', phantomHash: '',
     ...value,
   } as unknown as SimulateReply
+}
+
+function parseAppliedSlice(value: unknown): void {
+  if (!isObject(value) || !SLICE_ORIENTATION_IDS.some(id => id === value.orientation)) throw new Error(`simulate returned a slice without an orientation (${SLICE_ORIENTATION_IDS.join(', ')})`)
+  const { position, thickness, fov } = value
+  if (typeof position !== 'number' || !Number.isFinite(position)) throw new Error('simulate returned a slice without a numeric position')
+  if (typeof thickness !== 'number' || !(thickness > 0) || !Number.isFinite(thickness)) throw new Error('simulate returned a slice without a positive thickness')
+  if (!Array.isArray(fov) || fov.length !== 2 || !fov.every(n => typeof n === 'number' && n > 0 && Number.isFinite(n))) throw new Error('simulate returned a slice without a positive in-plane fov [u, v]')
 }
 
 function parseAppliedParams(value: unknown): void {

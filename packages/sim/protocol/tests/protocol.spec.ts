@@ -1,6 +1,6 @@
 /** The pulseos.sim/1 reply checks and [[sim:...]] tokens. */
 import { describe, expect, it } from 'vitest'
-import { decodePart, findSimReferences, formatSimReference, isPartInfo, isResultKey, parseEngineInfo, parsePhantoms, parseSimParams, parseSimulateReply } from '../src/index.ts'
+import { decodePart, findSimReferences, formatSimReference, isPartInfo, isResultKey, parseEngineInfo, parsePhantoms, parseSimParams, parseSimulateReply, parseSliceSettings, SLICE_ORIENTATIONS } from '../src/index.ts'
 
 const key = 'a'.repeat(64)
 const part = (file: string) => ({ file, shape: [2, 2], dtype: 'complex64' })
@@ -54,6 +54,16 @@ describe('pulseos.sim/1 replies', () => {
     expect(() => parseSimulateReply({ ...reply, kind: 'movie' })).toThrow('unknown result kind')
   })
 
+  it('keeps the slice an engine reports and rejects a malformed one', () => {
+    const slice = { orientation: 'coronal', position: -3.5, thickness: 2, fov: [216, 180] }
+    expect(parseSimulateReply({ ...spectrum, slice }).slice).toEqual(slice)
+    expect(parseSimulateReply(spectrum).slice).toBeUndefined()
+    expect(() => parseSimulateReply({ ...reply, slice: { ...slice, orientation: 'oblique' } })).toThrow('orientation')
+    expect(() => parseSimulateReply({ ...reply, slice: { ...slice, position: '3' } })).toThrow('position')
+    expect(() => parseSimulateReply({ ...reply, slice: { ...slice, thickness: 0 } })).toThrow('thickness')
+    expect(() => parseSimulateReply({ ...reply, slice: { ...slice, fov: [216] } })).toThrow('fov')
+  })
+
   it('accepts only plain part files whose extension matches the element type', () => {
     expect(isPartInfo({ file: 'spectrum.f32', shape: [3, 5], dtype: 'float32' })).toBe(true)
     expect(isPartInfo({ file: 'spectrum.c64', shape: [3, 5], dtype: 'float32' })).toBe(false)
@@ -98,5 +108,25 @@ describe('simulation parameters', () => {
     expect(() => parseSimParams({ ...params, set: '' })).toThrow('params.set')
     expect(() => parseSimParams({ ...params, hash: 'abc' })).toThrow('params.hash')
     expect(() => parseSimParams({ ...params, tissues: { gm: { id: 'x' } } })).toThrow('params.tissues["gm"]')
+  })
+})
+
+describe('slice settings', () => {
+  it('reads numbers and numeric strings, and leaves blank values out', () => {
+    expect(parseSliceSettings({ slice: '-3.5', orientation: 'sagittal', fov: 120 })).toEqual({ slice: -3.5, orientation: 'sagittal', fov: 120 })
+    expect(parseSliceSettings({ slice: '', orientation: null })).toEqual({})
+    expect(parseSliceSettings({ slice: 0 })).toEqual({ slice: 0 })
+  })
+
+  it('names the bad value', () => {
+    expect(() => parseSliceSettings({ slice: 'abc' })).toThrow('slice must be a number in mm, got "abc"')
+    expect(() => parseSliceSettings({ orientation: 'oblique' })).toThrow('orientation must be one of axial, coronal, sagittal')
+    expect(() => parseSliceSettings({ fov: 0 })).toThrow('fov must be greater than 0')
+    expect(() => parseSliceSettings({ fov: '-5' })).toThrow('fov must be greater than 0')
+    expect(() => parseSliceSettings({ fov: 'Infinity' })).toThrow('fov must be a number')
+  })
+
+  it('has a normal and two in-plane axes per orientation, all distinct', () => {
+    for (const { normal, inPlane } of Object.values(SLICE_ORIENTATIONS)) expect(new Set([normal, ...inPlane]).size).toBe(3)
   })
 })

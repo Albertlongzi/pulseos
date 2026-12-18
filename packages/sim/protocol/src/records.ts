@@ -1,7 +1,7 @@
 /**
  * Session records of the simulation service (DSH plugin records) and the `[[sim:...]]` reference.
  */
-import type { SimGrid, SimSettings, SimStats, SpectrumStats } from './contract.ts'
+import type { AppliedSlice, SimGrid, SimSettings, SimStats, SpectrumStats } from './contract.ts'
 
 export const SIM_RUN_RECORD = 'plugin:pulseos/sim-run'
 export const SIM_FAILED_RECORD = 'plugin:pulseos/sim-failed'
@@ -32,6 +32,8 @@ interface RunCommon {
   settings: SimSettings
   /** Absent only in session logs written before parameter sets existed. */
   params?: RunParams
+  /** Present when the engine cut one slice out of a 3D phantom (the settings only say what was asked for). */
+  slice?: AppliedSlice
   /** `sha256:<hex>` over seq, engine, phantom, parameters and settings. */
   resultKey: string
   seqHash: string
