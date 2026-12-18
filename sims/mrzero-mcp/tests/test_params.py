@@ -140,13 +140,19 @@ def test_b0_inhom_shifts_the_b0_map_in_hz_and_rel_b1_scales_b1() -> None:
     np.testing.assert_allclose(applied.B1, phantom.B1 * 0.8, rtol=1e-6)
 
 
-def test_exchange_pools_are_ignored_with_a_warning_naming_the_entry() -> None:
+def test_exchange_pools_are_counted_as_ignored_without_a_warning() -> None:
     extra = "mt_pool: {f: 0.1, t1: 1, t2: 1e-5, k: 20, dw: -2.5, lineshape: SuperLorentzian}\ncest_pool: {amide: {f: 0.001, t1: 1, t2: 0.1, k: 30, dw: 3.5}, noe: {f: 0.002, t1: 1, t2: 0.1, k: 20, dw: -3.5}}\n"
-    params = uniform(extra=extra)
-    warnings = run(params).warnings
-    assert len(warnings) == 1
-    assert 'entry "uniform-entry" has 3 MT/CEST pools' in warnings[0] and "Bloch-McConnell" in warnings[0]
-    assert run(library_params("tubes-3t")).warnings == []
+    result = run(uniform(extra=extra))
+    assert result.warnings == []
+    assert result.params["ignoredPools"] == 3
+
+
+def test_ignored_pools_sum_over_distinct_entries_and_are_omitted_when_none() -> None:
+    cest = "cest_pool: {amide: {f: 0.001, t1: 1, t2: 0.1, k: 30, dw: 3.5}}\n"
+    params = uniform(extra=cest)
+    params["tissues"]["gm-like"] = {"id": "other-entry", "yaml": entry_yaml(extra="mt_pool: {f: 0.1, t1: 1, t2: 1e-5, k: 20, dw: -2.5}\n")}
+    assert run(params).params["ignoredPools"] == 2
+    assert "ignoredPools" not in run(library_params("tubes-3t")).params
 
 
 def single(text: str) -> dict:

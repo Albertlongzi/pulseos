@@ -201,7 +201,6 @@ def simulate(seq_text: str, phantom: PhantomMaps, settings: Settings, device: st
         except ParamsError as error:
             raise SimulationError(str(error)) from error
         phantom = apply_params(phantom, applied.tissues)
-        warnings.extend(applied.warnings)
     timing: dict[str, float] = {}
     t = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="mrzero-") as scratch:
