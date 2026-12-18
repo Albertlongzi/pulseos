@@ -116,6 +116,24 @@ describe('parameter set of a run', () => {
   })
 })
 
+describe('MT and CEST pools of the entries in use', () => {
+  const yaml = 'water_pool: {f: 1, t1: 1, t2: 0.1}\nmt_pool: {f: 0.1, t1: 1, t2: 1e-5, k: 20, dw: 0}\ncest_pool:\n  amide: {f: 0.001, t1: 1, t2: 0.1, k: 30, dw: 3.5}\nb0: 3\n'
+
+  it('a water-only engine reports how many it ignored; the run record keeps it, also from the cache, and nothing else says so', async () => {
+    const fresh = await succeeded({ phantom: 'tubes', inlineParams: { name: 'pools', yaml } })
+    expect(fresh.params).toMatchObject({ set: 'pools', inline: true, ignoredPools: 2 })
+    expect(fresh.warnings).toEqual([])
+    const again = await succeeded({ phantom: 'tubes', inlineParams: { name: 'pools', yaml } })
+    expect(again).toMatchObject({ cached: true, params: { ignoredPools: 2 } })
+  })
+
+  it('a set without such pools leaves ignoredPools out, and the engine is reported as not simulating exchange', async () => {
+    const plain = await succeeded({ phantom: 'tubes' })
+    expect(plain.params).not.toHaveProperty('ignoredPools')
+    expect(sim.engines().find(e => e.id === 'fake')?.exchange).toBe(false)
+  })
+})
+
 describe('failures name their cause', () => {
   it('an unknown set lists the sets', async () => {
     const failed = await failure({ phantom: 'tubes', params: 'nope' })

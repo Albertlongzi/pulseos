@@ -4,7 +4,8 @@
  * the inspector, "Reference in chat" into the composer, the sent chip, chip hover, the live
  * re-render on a new revision (chip turns "changed"), highlighted assistant references,
  * following DSH's light and dark theme live, and chat navigation ("go to ky = 0 block" ->
- * seq_show selects and frames that block).
+ * seq_show selects and frames that block), and several sequences in one session from the
+ * viewer's sequence tabs (create a copy, switch, rename, delete).
  * Set PULSEOS_SCREENSHOTS=<dir> to keep screenshots.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -85,7 +86,7 @@ describe.skipIf(executablePath === undefined)('sequence viewer in dsh web', () =
     await page.keyboard.press('Enter')
     const viewer = page.locator('[data-pulseos-viewer] canvas[role="img"]')
     await viewer.waitFor({ timeout: 60_000 })
-    await expect.poll(() => page.locator('[data-pulseos-viewer] select').inputValue(), { timeout: 30_000 }).toBe('latest')
+    await expect.poll(() => page.locator('[data-pulseos-viewer] select[aria-label="Revision"]').inputValue(), { timeout: 30_000 }).toBe('latest')
     await expect.poll(async () => (await page.locator('[data-pulseos-viewer] select option').first().textContent()) ?? '', { timeout: 30_000 }).toBe('latest (r1)')
     await page.locator('[data-pulseos-viewer]').getByText('timing 0').waitFor({ state: 'visible', timeout: 15_000 })
     await shot('1-viewer')
@@ -175,4 +176,45 @@ describe.skipIf(executablePath === undefined)('sequence viewer in dsh web', () =
     expect(result.text).toContain('The viewer shows [[gre2d:readout@slice=0,line=32]] at r2: ky = 0 (slice=0,line=32)')
     await shot('7-navigate-ky0')
   }, 90_000)
+
+  it('creates, switches, renames and deletes sequences from the sequence tabs', async () => {
+    const viewer = page.locator('[data-pulseos-viewer]')
+    const tabs = viewer.getByRole('tablist', { name: 'Sequences in this session' })
+    const latestOption = async () => (await viewer.locator('select option').first().textContent()) ?? ''
+    await expect.poll(async () => tabs.getByRole('tab').allTextContents()).toEqual(['gre2dr2'])
+
+    await tabs.getByRole('button', { name: 'New sequence' }).click()
+    const form = viewer.getByRole('form', { name: 'New sequence' })
+    await form.getByRole('textbox').fill('Long TE')
+    expect(await form.getByRole('radio', { name: 'Copy current' }).getAttribute('aria-checked')).toBe('true')
+    await shot('8-new-sequence')
+    await form.getByRole('button', { name: 'Create' }).click()
+    // The copy is a new sequence with its own history, starting at r1 from gre2d r2.
+    await expect.poll(async () => tabs.getByRole('tab').allTextContents(), { timeout: 60_000 }).toEqual(['gre2dr2', 'Long TEr1'])
+    expect(await tabs.getByRole('tab', { selected: true }).textContent()).toBe('Long TEr1')
+    await expect.poll(latestOption, { timeout: 30_000 }).toBe('latest (r1)')
+    await viewer.locator('canvas[role="img"]').waitFor({ timeout: 30_000 })
+    // Assistant references resolve against the active sequence, which has the same elements.
+    await expect.poll(() => page.evaluate(() => {
+      const registry = (globalThis as unknown as { CSS: { highlights: Map<string, { size: number }> } }).CSS.highlights
+      return [registry.get('pulseos-ref')?.size ?? 0, registry.get('pulseos-ref-bad')?.size ?? 0]
+    }), { timeout: 20_000 }).toEqual([2, 1])
+    await shot('9-two-sequences')
+
+    await tabs.getByRole('tab', { name: /gre2d/ }).click()
+    await expect.poll(latestOption, { timeout: 30_000 }).toBe('latest (r2)')
+    await tabs.getByRole('button', { name: 'Rename' }).click()
+    const rename = viewer.getByRole('form', { name: 'Rename sequence' })
+    await rename.getByRole('textbox').fill('Baseline')
+    await rename.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(async () => tabs.getByRole('tab').allTextContents(), { timeout: 30_000 }).toEqual(['Baseliner2', 'Long TEr1'])
+
+    await tabs.getByRole('tab', { name: /Long TE/ }).click()
+    await expect.poll(latestOption, { timeout: 30_000 }).toBe('latest (r1)')
+    await tabs.getByRole('button', { name: 'Delete' }).click()
+    await viewer.getByRole('form', { name: 'Delete sequence' }).getByRole('button', { name: 'Delete' }).click()
+    await expect.poll(async () => tabs.getByRole('tab').allTextContents(), { timeout: 30_000 }).toEqual(['Baseliner2'])
+    await expect.poll(latestOption, { timeout: 30_000 }).toBe('latest (r2)')
+    expect(await tabs.getByRole('button', { name: 'Delete' }).isDisabled()).toBe(true)
+  }, 120_000)
 })

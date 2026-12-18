@@ -3,7 +3,7 @@
  * simulator, for tests and CI. It reads the ADC layout from the `.seq` text, draws six analytic
  * vials whose brightness depends on the sequence hash and the parameter-set hash (so revisions and
  * sets differ), and computes k-space by DFT. It reports the T1, T2 and PD it read from each tissue's
- * `water_pool`. It reports progress once per ADC line and honours cancellation between lines.
+ * `water_pool`, and as `ignoredPools` the MT and CEST pools of the entries it was given (it simulates the water pool only). It reports progress once per ADC line and honours cancellation between lines.
  *
  * Phantom `voxel` is a stand-in for a spectral engine: it needs a parameter set (`params`)
  * and returns an analytic Z-spectrum (a water dip and an amide dip whose depth depends on the
@@ -122,6 +122,11 @@ function waterPool(yaml: string): { t1: number; t2: number; pd: number } {
   const block = /water_pool:\s*\{([^}]*)\}/.exec(yaml)?.[1] ?? ''
   const field = (name: string) => Number(new RegExp(`\\b${name}:\\s*([-+0-9.eE]+)`).exec(block)?.[1] ?? Number.NaN)
   return { t1: field('t1'), t2: field('t2'), pd: field('f') }
+}
+
+/** MT and CEST pools of an entry: each names its exchange rate `k`, which the water pool has not. A stand-in for the real engines' YAML parsing. */
+function exchangePools(yaml: string): number {
+  return (yaml.replace(/#.*/g, '').match(/\bk\s*:/g) ?? []).length
 }
 
 function hashUnit(text: string): number {
@@ -301,9 +306,11 @@ function createServer(): McpServer {
     await writeFile(join(staging, 'image.c64'), image)
     await writeFile(join(staging, 'kspace.c64'), kspace)
     await writeFile(join(staging, 'signal.c64'), kspace)
+    const ignoredPools = args.params === undefined ? 0 : [...new Map(Object.values(args.params.tissues).map(entry => [entry.id, entry.yaml]))].reduce((sum, [, yaml]) => sum + exchangePools(yaml), 0)
     const applied = args.params === undefined ? undefined : {
       set: args.params.set, hash: args.params.hash,
       tissues: Object.fromEntries(Object.entries(args.params.tissues).map(([tissue, entry]) => [tissue, { entry: entry.id, ...waterPool(entry.yaml) }])),
+      ...(ignoredPools > 0 ? { ignoredPools } : {}),
     }
     const reply = {
       resultKey: args.resultKey, parts,

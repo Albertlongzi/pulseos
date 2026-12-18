@@ -25,7 +25,7 @@ packages/<group>/    PulseOS DSH plugins (pnpm workspace)
   seq/service          ctx.pulseSeq: confined builds, session revisions, model store
   seq/tools            seq_* model tools (status, build, set params, edit recipe, diff, ...)
   seq/refs             [[element id]] references in user messages -> logged model context
-  seq/viewer           Web client: right-sidebar waveform viewer, inspector, reference chips
+  seq/viewer           Web client: right-sidebar waveform viewer, inspector, k-space trajectory tab, reference chips
   app/brand            Web client: PulseOS mark, wordmark and hero banner in DSH's brand slots
   sim/protocol         pulseos.sim/1 MCP tool contract, simulation records, [[sim:...]] tokens
   sim/library          parameter-set loader and resolver (pulseq-cest YAML library)
@@ -67,7 +67,7 @@ pnpm run web               # DSH Web UI with the PulseOS overlay
 pnpm run dsh <profile> ... # any DSH profile with the overlay, e.g. `pnpm run dsh headless "task"`
 ```
 
-In the Web UI, the sequence viewer opens on the right as soon as a session exists, showing "No sequence built yet" until something is built. Ask the model to build the sequence (for example "Build the 2D GRE"), or click "Build gre2d with defaults". If you close the viewer it stays closed for that session; reopen it from the right sidebar's "+" as "Sequence viewer". Click an element to inspect it, press `R` or "Reference in chat" to put it into your message, or type `@` and pick from "Sequence". Without a model key, the viewer's empty state can still build the default recipe.
+In the Web UI, the sequence viewer opens on the right as soon as a session exists, showing the "Start from template" page until something is built: a grid of templates with waveform previews, and "Start from scratch", which hands a description of a new sequence to the model. Pick a template, ask the model to build the sequence (for example "Build the 2D GRE"), or click "Build gre2d with defaults". If you close the viewer it stays closed for that session; reopen it from the right sidebar's "+" as "Sequence viewer". A session can hold several sequences (variants of a protocol, say): the tabs above the toolbar switch between them, "＋ New" adds one (a copy of the current sequence, the gre2d defaults, or empty), and Rename and Delete manage them; the model has `seq_new_sequence`, `seq_switch_sequence` and `seq_list_sequences`. A workspace is one project; see [packages/seq/service](packages/seq/service/README.md#workspaces-sessions-and-sequences) for the hierarchy. Click an element to inspect it, press `R` or "Reference in chat" to put it into your message, or type `@` and pick from "Sequence". Without a model key, the viewer's empty state can still build the default recipe. The toolbar's "New…" reopens that page to build one of pypulseq's example sequences (EPI, TSE, HASTE, MPRAGE, ...) as the active sequence's next revision, and "Open .seq…" renders any `.seq` file read-only without adding it to the session.
 
 `web` without `--port` serves on the first free port from 3080 upward (3081, 3082… when another checkout on a shared server already holds 3080) and prints the chosen URL; open the `dsh web:` link, which carries the login token. An explicit `--port <port>` is used as given and fails if that port is taken.
 

@@ -42,6 +42,8 @@ export interface EngineConfig {
   fakeDelayMs: number
   /** Phantom used when a request names none; null uses the service's `defaultPhantom`. */
   defaultPhantom: string | null
+  /** The engine simulates MT and CEST exchange pools. False: it simulates the water pool only and ignores them. */
+  exchange: boolean
 }
 
 /** An engine configuration with every automatic choice made. */
@@ -70,13 +72,13 @@ const PROBE_TIMEOUT_MS = 5000
 export const ENGINE_DEFAULTS: EngineConfig = {
   launcher: 'auto', image: 'pulseos/mrzero-mcp:dev', gpu: 'auto', command: null,
   project: join(REPO, 'sims/mrzero-mcp'), script: 'mrzero-mcp',
-  device: 'auto', env: {}, memory: '16g', fakeDelayMs: 2, defaultPhantom: null,
+  device: 'auto', env: {}, memory: '16g', fakeDelayMs: 2, defaultPhantom: null, exchange: false,
 }
 
 /** What the other engines that ship in `sims/` change, by engine ID. */
 export const ENGINE_PRESETS: Record<string, Partial<EngineConfig>> = {
   bmc: {
-    image: 'pulseos/bmc-mcp:dev', gpu: null, memory: '2g', defaultPhantom: 'brainweb-3d',
+    image: 'pulseos/bmc-mcp:dev', gpu: null, memory: '2g', defaultPhantom: 'brainweb-3d', exchange: true,
     project: join(REPO, 'sims/bmc-mcp'), script: 'bmc-mcp',
   },
 }
