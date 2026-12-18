@@ -31,7 +31,7 @@ An MCP server (stdio) that simulates Pulseq `.seq` files with [MRzero-Core](http
 params: { set: "tubes-3t", hash: "sha256:<hex>", tissues: { "<phantom tissue or *>": { id: "<entry id>", yaml: "<pulseq-cest text>" } } }
 ```
 
-`*` covers every phantom tissue not named. Every phantom tissue needs an entry; entries for tissues the phantom lacks are ignored. The reply and `meta.json` gain `params: { set, hash, tissues: { <phantom tissue>: { entry, t1, t2, pd } } }`, the values applied. `phantom.hash` stays the geometry hash; the host keys its cache on `params.hash`.
+`*` covers every phantom tissue not named. Every phantom tissue needs an entry; entries for tissues the phantom lacks are ignored. The reply and `meta.json` gain `params: { set, hash, tissues: { <phantom tissue>: { entry, t1, t2, pd } }, ignoredPools? }`, the values applied. `phantom.hash` stays the geometry hash; the host keys its cache on `params.hash`.
 
 | YAML field | Applied as |
 |---|---|
@@ -39,7 +39,7 @@ params: { set: "tubes-3t", hash: "sha256:<hex>", tissues: { "<phantom tissue or 
 | `water_pool.t1`, `water_pool.t2` (or `r1`, `r2`) | T1, T2 in seconds (rates in 1/s are inverted) |
 | `b0_inhom` [ppm] | uniform B0 offset: `b0_inhom * 1e-6 * b0[T] * gamma/(2 pi)` Hz, with `gamma` in rad/(s uT) (267.5153 is 42.5764 MHz/T) |
 | `rel_b1` | multiplies the B1 map |
-| `mt_pool`, `cest_pool` | ignored, with a warning naming the entry and its pool count |
+| `mt_pool`, `cest_pool` | ignored; the reply's `params.ignoredPools` counts them (1 for a non-empty `mt_pool` plus the keys of `cest_pool`, summed over the distinct entries in use) and is omitted when there are none |
 | `b0`, `gamma` | used for the B0 offset only |
 
 Maps are rebuilt from the phantom's tissue fraction maps: `PD = sum(pd_t * fraction_t)`, T1 and T2 are the PD-weighted means, and voxels without PD keep the phantom's values. T2' and D stay the phantom's. `b0_inhom` and `rel_b1` act on whole maps, so the entries in use must agree; otherwise the call fails naming the two entries. The `b0` setting set to false drops the whole B0 map, offset included. Numbers written without a dot, such as `62e-3`, are accepted as upstream files use them. Bad YAML, a missing `water_pool`, or a non-positive `t1`, `t2` or `f` fails naming the entry and field. MRzero models the water pool only, so use the Bloch-McConnell engine for exchange effects.

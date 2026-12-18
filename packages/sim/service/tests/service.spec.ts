@@ -10,7 +10,7 @@ import { launchSpec, managedLayout, probeHost, selectLauncher, type ConcreteEngi
 
 const engine: ConcreteEngine = {
   launcher: 'docker', image: 'pulseos/mrzero-mcp:dev', gpu: 2, command: ['mrzero-mcp', 'serve'], project: null, script: null,
-  device: 'cuda:1', env: { MRZERO_PHANTOMS: '/p' }, memory: '8g', fakeDelayMs: 0, defaultPhantom: null,
+  device: 'cuda:1', env: { MRZERO_PHANTOMS: '/p' }, memory: '8g', fakeDelayMs: 0, defaultPhantom: null, exchange: false,
 }
 
 describe('launchSpec', () => {
@@ -51,6 +51,9 @@ describe('resolveEngine', () => {
   it('gives an unknown engine the MRzero defaults and the bmc engine its own image, CPU, phantom and project', () => {
     expect(resolveEngine('mrzero', {})).toMatchObject({ launcher: 'auto', image: 'pulseos/mrzero-mcp:dev', gpu: 'auto', command: null, script: 'mrzero-mcp', defaultPhantom: null })
     expect(resolveEngine('bmc', {})).toMatchObject({ launcher: 'auto', image: 'pulseos/bmc-mcp:dev', gpu: null, command: null, script: 'bmc-mcp', memory: '2g', defaultPhantom: 'brainweb-3d' })
+    expect(resolveEngine('mrzero', {}).exchange).toBe(false)
+    expect(resolveEngine('bmc', {}).exchange).toBe(true)
+    expect(resolveEngine('bmc', { exchange: false }).exchange).toBe(false)
     expect(resolveEngine('mrzero', {}).project).toMatch(/\/sims\/mrzero-mcp$/)
     expect(resolveEngine('bmc', {}).project).toMatch(/\/sims\/bmc-mcp$/)
   })

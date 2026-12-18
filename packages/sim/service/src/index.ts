@@ -130,6 +130,7 @@ const EngineSchema = z.object({
   memory: z.string().description('Container memory limit (docker launcher).'),
   fakeDelayMs: z.natural().description('Per-line delay of the fake engine.'),
   defaultPhantom: z.union([z.string(), z.const(null)]).description('Phantom used when a request names none; null uses the service default.'),
+  exchange: z.boolean().description('The engine simulates MT and CEST exchange pools; default false (water pool only), true for bmc. The panel hides MT/CEST parameter sets of an engine that does not.'),
 }) as unknown as z<Partial<EngineConfig>, Partial<EngineConfig>>
 
 /** Simulation service; see the module documentation. */
@@ -266,7 +267,7 @@ export class PulseSimService extends Service {
   engines(): EngineState[] {
     return [...this.connections.entries()].map(([id, c]) => ({
       id, launcher: this.launchers.get(id) ?? this.engineConfigs.get(id)!.launcher, status: c.status, error: c.error, setup: c.setup, info: c.info, phantoms: c.phantoms,
-      defaultPhantom: this.defaultPhantom(id),
+      defaultPhantom: this.defaultPhantom(id), exchange: this.engineConfigs.get(id)!.exchange,
     }))
   }
 
@@ -460,7 +461,7 @@ export class PulseSimService extends Service {
         ...(request.inlineParams === undefined ? {} : { inline: true }),
       }
       const settings = canonicalSettings(request.settings ?? {})
-      const key = sha256Hex(JSON.stringify({ protocol: SIM_PROTOCOL, seqHash, engine: live.info.engine, engineVersion: live.info.engineVersion, phantom: phantom.hash, params: params.hash, settings }))
+      const key = sha256Hex(JSON.stringify({ protocol: SIM_PROTOCOL, seqHash, engine: live.info.engine, engineVersion: live.info.engineVersion, serverVersion: live.info.version, phantom: phantom.hash, params: params.hash, settings }))
       const base = {
         id, rev: revision.rev, seq: revision.seq, engine: job.engine, engineVersion: live.info.engineVersion, phantom: phantom.id, settings, params: runParams,
         resultKey: `sha256:${key}`, seqHash, author: request.author, cause: request.cause,
@@ -569,7 +570,8 @@ type RunIdentity = Omit<SimRunRecord, 'kind' | 'grid' | 'stats' | 'spectrum' | '
 
 /** The run record of an engine reply (fresh or from the cache), by result kind. */
 function runRecord(base: RunIdentity, reply: SimulateReply, cached: boolean): SimRunRecord {
-  const common = { ...base, cached, device: reply.device, timing: reply.timing, warnings: reply.warnings }
+  const ignoredPools = reply.params?.ignoredPools ?? 0
+  const common = { ...base, ...(ignoredPools > 0 && base.params !== undefined ? { params: { ...base.params, ignoredPools } } : {}), cached, device: reply.device, timing: reply.timing, warnings: reply.warnings }
   return reply.kind === 'spectrum' ? { ...common, kind: 'spectrum', spectrum: reply.spectrum } : { ...common, grid: reply.grid, stats: reply.stats }
 }
 

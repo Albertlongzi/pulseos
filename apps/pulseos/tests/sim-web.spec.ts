@@ -24,6 +24,8 @@ const landlockAbi = Number(spawnSync(join(repo, 'python/.venv/bin/python'), ['-c
 const managedEngine = (id: string, fake: FakeProject) =>
   `      ${id}:\n        launcher: local\n        project: ${JSON.stringify(fake.project)}\n        script: ${fake.script}\n        defaultPhantom: tubes\n        env: { FAKE_PHANTOMS: ${JSON.stringify(fake.phantomDir)} }\n`
 
+const INLINE_POOLS = 'water_pool: {f: 1, t1: 1, t2: 0.1}\nmt_pool: {f: 0.1, t1: 1, t2: 1e-5, k: 20, dw: 0}\ncest_pool:\n  amide: {f: 0.001, t1: 1, t2: 0.1, k: 30, dw: 3.5}\nb0: 3\n'
+
 describe.skipIf(executablePath === undefined)('simulation page in dsh web', () => {
   let llm: ScriptedLlm
   let scratch: string
@@ -63,6 +65,8 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
       { text: 'Raised the flip angle.' },
       { tool: 'sim_run', input: { phantom: 'broken', params: 'brainweb-3t-gm', cause: 'a phantom that fails' } },
       { text: 'That simulation failed.' },
+      { tool: 'sim_run', input: { phantom: 'tubes', params_yaml: INLINE_POOLS, params_name: 'inline-pools', cause: 'a set with exchange pools' } },
+      { text: 'Simulated with exchange pools.' },
     ])
     scratch = mkdtempSync(join(tmpdir(), 'pulseos-sim-web-'))
     // Two managed local engines on fake uv projects: `managed` sets up in about 2.5 s, `slowly` takes a minute (to cancel).
@@ -75,7 +79,7 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     const overlay = join(scratch, 'test.patch.yml')
     writeFileSync(overlay, `- id: pulseos-seq-service\n  config:\n    dataDir: ${JSON.stringify(join(scratch, 'data'))}\n    confine: ${landlockAbi >= 4}\n`
       + `- id: pulseos-sim-service\n  config:\n    dataDir: ${JSON.stringify(join(scratch, 'data'))}\n    defaultEngine: fake\n    defaultPhantom: tubes\n    uv: ${JSON.stringify(quick.uv)}\n    libraryBaseUrl: http://127.0.0.1:1\n    defaultParams: { brainweb-axial: brainweb-3t, tubes: tubes-3t, voxel: brainweb-3t-wm, brain-cest: brainweb-3t }\n    engines:\n`
-      + `      fake:\n        launcher: fake\n        fakeDelayMs: 40\n${managedEngine('managed', quick)}${managedEngine('slowly', slow)}      down:\n        launcher: local\n        command: [${JSON.stringify(join(scratch, 'no-such-engine'))}]\n`
+      + `      fake:\n        launcher: fake\n        fakeDelayMs: 40\n      exchanging:\n        launcher: fake\n        fakeDelayMs: 40\n        exchange: true\n${managedEngine('managed', quick)}${managedEngine('slowly', slow)}      down:\n        launcher: local\n        command: [${JSON.stringify(join(scratch, 'no-such-engine'))}]\n`
       + `- id: workspace-controller\n  config:\n    documentsDirectory: ${JSON.stringify(join(scratch, 'Documents'))}\n`)
     child = spawn(process.execPath, [join(repo, 'scripts/dsh.mjs'), 'web', '--patch', overlay, '--no-open', '--host', '127.0.0.1', '--port', '0'], {
       env: { ...process.env, DSH_HOME: join(scratch, 'home'), DEEPSEEK_BASE_URL: llm.url, DEEPSEEK_API_KEY: 'mock-key' },
@@ -199,8 +203,12 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     expect(options.some(o => o.value === 'brainweb-3t')).toBe(false)
     const implicit = options.findIndex(o => o.value === 'tubes-3t-wm-like')
     expect(implicit).toBeGreaterThan(0)
-    expect(options.find(o => o.value === 'Wang_3T--GM_3T_001_bmsim')).toMatchObject({ disabled: false })
-    expect(options.find(o => o.value === 'Wang_3T--GM_3T_001_bmsim')!.title).toContain('the first simulation with it downloads it')
+    expect(options.some(o => o.value === 'Wang_3T--GM_3T_001_bmsim')).toBe(false)
+    await panel().getByRole('button', { name: /MT\/CEST sets/ }).click()
+    const wang = picker.locator('option[value="Wang_3T--GM_3T_001_bmsim"]')
+    expect(await wang.isDisabled()).toBe(false)
+    expect(await wang.getAttribute('title')).toContain('the first simulation with it downloads it')
+    await panel().getByRole('button', { name: /MT\/CEST sets/ }).click()
     await shot('9a-params')
     await picker.selectOption('tubes-3t-wm-like')
     await panel().getByRole('button', { name: /Simulate/ }).first().click()
@@ -328,6 +336,44 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await panel().getByRole('slider', { name: 'Slice' }).fill('3')
     await expect.poll(() => map.getAttribute('aria-label')).toBe('Simulated Z map at 3.5 ppm, slice 4, r2, brain-cest')
     await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('tubes')
+  }, 90_000)
+
+  it('hides MT/CEST sets under an engine that simulates the water pool only, and says what a run ignored', async () => {
+    const picker = panel().getByRole('combobox', { name: 'Parameter set' })
+    const toggle = panel().getByRole('button', { name: /MT\/CEST sets \(\d+\)/ })
+    const wang = picker.locator('option[value="Wang_3T--GM_3T_001_bmsim"]')
+    const plain = await picker.locator('option').count()
+    const hidden = Number(/\((\d+)\)/.exec((await toggle.textContent())!)![1])
+    expect(hidden).toBeGreaterThan(0)
+    expect(await toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(await wang.count()).toBe(0)
+    await toggle.click()
+    expect(await toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(await picker.locator('option').count()).toBe(plain + hidden)
+    expect(await picker.locator('optgroup').getAttribute('label')).toBe('fake uses their water pool only')
+    expect(await picker.locator('optgroup option[value="Wang_3T--GM_3T_001_bmsim"]').count()).toBe(1)
+    expect(await panel().textContent()).not.toMatch(/water pool only · \d/)
+    await picker.selectOption('Wang_3T--GM_3T_001_bmsim')
+    await panel().getByText(/^water pool only · \d+ MT\/CEST pools? ignored$/).waitFor({ timeout: 10_000 })
+    expect(await panel().getByRole('button', { name: /Simulate/ }).first().isEnabled()).toBe(true)
+    await shot('14-exchange-note')
+    await toggle.click()
+    expect(await picker.inputValue()).toBe('Wang_3T--GM_3T_001_bmsim')
+    expect(await picker.locator('option').count()).toBe(plain + 1)
+    await panel().getByRole('combobox', { name: 'Engine' }).selectOption('exchanging')
+    expect(await panel().getByRole('button', { name: /MT\/CEST sets/ }).count()).toBe(0)
+    expect(await panel().locator('optgroup').count()).toBe(0)
+    expect(await picker.locator('option[value="Wang_3T--GM_3T_001_bmsim"]').count()).toBe(1)
+    expect(await panel().textContent()).not.toMatch(/water pool only · \d/)
+    await panel().getByRole('combobox', { name: 'Engine' }).selectOption('fake')
+    await picker.selectOption('tubes-3t')
+    await say('Simulate with exchange pools')
+    const ignored = panel().getByText('2 MT/CEST pools ignored (water pool only)')
+    await ignored.waitFor({ timeout: 30_000 })
+    expect(await ignored.getAttribute('title')).toContain('bmc engine for exchange effects')
+    expect(await panel().textContent()).toContain('params inline-pools (inline)')
+    expect(await panel().textContent()).not.toContain('⚠')
+    await shot('15-ignored-pools')
   }, 90_000)
 
   it('follows DSH switching to light mode', async () => {

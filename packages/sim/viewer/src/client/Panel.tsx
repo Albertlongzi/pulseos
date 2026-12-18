@@ -1,9 +1,10 @@
 /** The Simulation page body. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { ParamSetInfo } from '@pulseos/sim-library'
 import type { ImageRunRecord, SimJob, SimRunRecord, SpectrumRunRecord } from '@pulseos/sim-protocol'
 import type { SimPanelState } from '../routes.ts'
 import { busiestSlice, cestMap, DARK, LIGHT, linePeak, mapDims, num, pixels, signalEnvelope, spectrumOf, spectrumTrace, voxelSpectrum, voxelWeights, type Palette, type PixelMode, type Spectrum, type SpectrumCurve, type TissueSpectra } from './draw.ts'
-import { defaultParams, paramChoices, phantomChoices, shownRun, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
+import { defaultParams, exchangeNote, paramChoices, phantomChoices, poolsText, shownRun, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
 import type { SchemeSource } from './theme.ts'
 import styles from './panel.module.css'
 
@@ -156,14 +157,19 @@ export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
   )
 }
 
+function SetOption({ set, isDefault }: { set: ParamSetInfo; isDefault: boolean }) {
+  return <option value={set.id} title={set.available ? set.description : SYNC_HINT}>{isDefault ? `${set.title} (default)` : set.title}</option>
+}
+
 function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPanelState; store: SimStore; busy: boolean }) {
   const latest = state.revisions.at(-1)
   const engineId = snap.pick.engine ?? state.defaults.engine
   const phantoms = phantomChoices(state, engineId)
   const engine = state.engines.find(e => e.id === engineId)
   const phantom = snap.pick.phantom ?? engine?.defaultPhantom ?? state.defaults.phantom
-  const sets = paramChoices(state, phantom)
   const params = snap.pick.params ?? defaultParams(state, phantom, engineId) ?? ''
+  const choices = paramChoices(state, phantom, engine, snap.showExchangeSets, params)
+  const note = exchangeNote(state, engine, params)
   const dot = engine?.status === 'ready' ? styles.ok : engine?.status === 'unavailable' ? styles.bad : engine?.status === 'starting' || engine?.status === 'setup' ? styles.chg : styles.faintDot
   return (
     <div className={styles.toolbar} role="toolbar" aria-label="Simulation toolbar">
@@ -185,13 +191,21 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
         params
         <select className={styles.select} aria-label="Parameter set" value={params} onChange={(e) => { store.setPick({ params: e.target.value }) }}>
           {params === '' && <option value="" disabled>choose a set</option>}
-          {sets.map(set => (
-            <option key={set.id} value={set.id} title={set.available ? set.description : SYNC_HINT}>
-              {set.id === defaultParams(state, phantom, engineId) ? `${set.title} (default)` : set.title}
-            </option>
-          ))}
+          {choices.sets.map(set => <SetOption key={set.id} set={set} isDefault={set.id === defaultParams(state, phantom, engineId)} />)}
+          {choices.waterOnly.length > 0 && (
+            <optgroup label={`${engineId} uses their water pool only`}>
+              {choices.waterOnly.map(set => <SetOption key={set.id} set={set} isDefault={set.id === defaultParams(state, phantom, engineId)} />)}
+            </optgroup>
+          )}
         </select>
       </label>
+      {choices.exchangeCount > 0 && (
+        <button type="button" className={snap.showExchangeSets ? `${styles.plain} ${styles.on}` : styles.plain} aria-pressed={snap.showExchangeSets}
+          title={`Show the parameter sets with MT or CEST pools; ${engineId} simulates their water pool only`} onClick={() => { store.toggleExchangeSets() }}>
+          MT/CEST sets ({choices.exchangeCount})
+        </button>
+      )}
+      {note !== null && <span className={styles.note}>{note}</span>}
       <label className={styles.chipBox} title={engine?.info ? `${engine.info.title} ${engine.info.engineVersion} · ${engine.info.device}${engine.info.gpu ? ` (${engine.info.gpu})` : ''} · ${engine.info.license}` : `${engineId}: ${engine?.status === 'setup' ? 'setting up (first run)' : engine?.status ?? 'unknown'} (starts on the first simulation)`}>
         <span className={`${styles.dot} ${dot}`} aria-label={`engine ${engine?.status ?? 'unknown'}`} />
         <select className={styles.select} aria-label="Engine" value={engineId} onChange={(e) => { store.setPick({ engine: e.target.value, phantom: null, params: null }) }}>
@@ -278,6 +292,9 @@ function Result({ run, state, snap, store, actions, palette }: { run: SimRunReco
         {run.kind === 'spectrum'
           ? <span>{run.spectrum.points} offsets · {num(run.spectrum.offsetRange[0])} to {num(run.spectrum.offsetRange[1])} ppm · {num(run.spectrum.b0)} T</span>
           : <span>{run.grid.nx}×{run.grid.ny} · FOV {num(run.grid.fov[0] * 1e3)} mm · {run.stats.repetitions} TRs</span>}
+        {run.params?.ignoredPools !== undefined && (
+          <span title={`${run.engine} simulates the water pool only. Use the bmc engine for exchange effects.`}>{poolsText(run.params.ignoredPools)} ignored (water pool only)</span>
+        )}
         {run.warnings.map(w => <span key={w} className={styles.chg}>⚠ {w}</span>)}
       </div>
     </div>

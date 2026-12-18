@@ -19,6 +19,8 @@ export interface RunParams {
   entries: Record<string, string>
   /** True when the YAML came with the request instead of from the library. */
   inline?: boolean
+  /** MT and CEST pools of the entries used that the engine did not simulate; absent when none. */
+  ignoredPools?: number
 }
 
 interface RunCommon {
@@ -140,4 +142,6 @@ export interface EngineState {
   phantoms: import('./contract.ts').PhantomInfo[] | null
   /** Phantom used when a request for this engine names none. */
   defaultPhantom: string
+  /** The engine simulates MT and CEST exchange pools; false: the water pool only. */
+  exchange: boolean
 }

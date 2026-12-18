@@ -4,7 +4,7 @@ Each directory is a standalone **MCP server** that implements the `pulseos.sim/1
 
 | Engine | Directory | License | Status |
 |---|---|---|---|
-| MRzero (PDG, PyTorch) | `mrzero-mcp/` | **AGPL-3.0-only** (its own `LICENSE`) | Docker image or local uv environment (set up on first use); takes `params` (pulseq-cest YAML, water pool only) |
+| MRzero (PDG, PyTorch) | `mrzero-mcp/` | **AGPL-3.0-only** (its own `LICENSE`) | Docker image or local uv environment (set up on first use); takes `params` (pulseq-cest YAML, water pool only; MT and CEST pools are ignored and counted as `ignoredPools`, and the panel hides sets that have them) |
 | BMCTool (Bloch–McConnell: CEST, MT) | `bmc-mcp/` | MIT | Docker image; local uv environment; CPU only; takes `params` (pulseq-cest YAML, all pools) |
 | KomaMRI.jl | `koma-mcp/` | MIT | planned (POS-15) |
 

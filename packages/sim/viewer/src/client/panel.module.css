@@ -29,6 +29,8 @@
 .plain:hover { color: var(--text); background: var(--panel2); }
 .primary { height: 26px; padding: 0 10px; border: 1px solid var(--text); border-radius: var(--r); background: var(--text); color: var(--bg) !important; cursor: pointer; font-weight: 600; }
 .primary:disabled { opacity: .5; cursor: default; }
+.plain.on { color: var(--text); background: var(--panel2); box-shadow: inset 0 -2px 0 var(--accent); }
+.note { color: var(--muted); font: 11px var(--mono); }
 .linkButton { border: none; background: none; padding: 0 4px; color: var(--accent) !important; cursor: pointer; text-decoration: underline; }
 .spacer { flex: 1; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
