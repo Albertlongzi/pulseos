@@ -3,7 +3,8 @@
 - ``voxel``: one voxel whose pools come from the parameter set (the Z-spectrum of one tissue).
 - ``brainweb-3d``: the whole head of BrainWeb subject 04 at 2 mm isotropic, as tissue fraction
   maps (gm, wm, csf, vessels, fat). The engine simulates one Z-spectrum per tissue and stores the
-  maps with them, so a viewer can mix the spectrum of any voxel. Prepared once by
+  maps with them, so a viewer can mix the spectrum of any voxel. A 2D sequence is simulated on one
+  slice of it (settings ``slice``, ``orientation``, ``fov``; see :mod:`slab`). Prepared once by
   :func:`prepare_brainweb_3d` (needs network) as ``<phantom dir>/brainweb-3d.npz``; the same grid
   and tissues as the MRzero engine's ``brainweb-3d``.
 
@@ -115,7 +116,8 @@ def brainweb_3d(directory: Path) -> TissuePhantom | None:
             id="brainweb-3d",
             title="BrainWeb brain, 3D",
             description="BrainWeb subject 04, whole head at 2 mm isotropic. One Z-spectrum per tissue (gm, wm, csf, vessels, fat) "
-                        "from the parameter set; a voxel's spectrum mixes them by its tissue fractions and proton densities.",
+                        "from the parameter set; a voxel's spectrum mixes them by its tissue fractions and proton densities. "
+                        "A 2D sequence is simulated on one slice (settings slice, orientation, fov; default the middle of the brain, axial).",
             fov=tuple(float(v) for v in data["FOV"]),  # type: ignore[arg-type]
             tissues={k.removeprefix("tissue_"): data[k].astype(np.float32) for k in data.files if k.startswith("tissue_")},
         )
