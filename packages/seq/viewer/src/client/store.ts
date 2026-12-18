@@ -43,12 +43,17 @@ export interface ViewerSnapshot {
    * host renders it, then `model`/`index`/`view` show the file. It is not part of the session.
    */
   readonly file: { name: string; status: 'reading' | 'shown' } | null
+  /**
+   * The "Start from template" page is open over the viewer. With no revision yet the page is the
+   * empty state, whatever this says.
+   */
+  readonly picker: boolean
 }
 
 const INITIAL: ViewerSnapshot = {
   status: 'loading', error: null, state: null, pinnedRev: null, shownRev: null, model: null, index: null, view: null,
   selection: null, hover: null, pulse: 0, recipe: null, phaseOpen: false, hidden: [], toast: null, flash: null, chips: 0,
-  templates: null, file: null,
+  templates: null, file: null, picker: false,
 }
 
 function api(path: string, params: Record<string, string | number>): string {
@@ -176,7 +181,9 @@ export class ViewerStore {
     const latest = state.revisions.at(-1)?.rev ?? null
     const target = this.snapshot.pinnedRev ?? latest
     if (target !== null && target !== this.snapshot.shownRev && this.snapshot.file === null) await this.show(target, previousLatest !== null && latest !== previousLatest && this.snapshot.pinnedRev === null)
-    if (latest !== previousLatest || switched) this.set({ chips: this.snapshot.chips + 1 })
+    // A new revision (a template, or the model's build after "Start from scratch") or a switch to another
+    // sequence replaces the template page.
+    if (latest !== previousLatest || switched) this.set({ chips: this.snapshot.chips + 1, picker: switched || previousLatest !== null ? false : this.snapshot.picker })
   }
 
   /** ID of the sequence the viewer shows (the session's active sequence), or null before the first load. */
@@ -408,8 +415,13 @@ export class ViewerStore {
    */
   async buildTemplate(name: string): Promise<void> {
     this.closeFile()
-    this.set({ pinnedRev: null })
+    this.set({ pinnedRev: null, picker: false })
     await this.requestBuild({ sessionId: this.sessionId, template: name })
+  }
+
+  /** Open or close the "Start from template" page. */
+  setPicker(open: boolean): void {
+    if (this.snapshot.picker !== open) this.set({ picker: open })
   }
 
   private async requestBuild(params: Record<string, string>): Promise<void> {
