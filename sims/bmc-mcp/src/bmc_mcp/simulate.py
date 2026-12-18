@@ -236,24 +236,50 @@ def _gradient_moment(gradient) -> float:
     return float(gradient.area)
 
 
+def _moment_in_window(gradient, start: float, end: float) -> float:
+    """Integral of |gradient| over the block times ``start``..``end`` [1/m]; the absolute value, so blips of both signs count."""
+    if gradient.type == "trap":
+        times = gradient.delay + np.cumsum([0.0, gradient.rise_time, gradient.flat_time, gradient.fall_time])
+        values = np.array([0.0, gradient.amplitude, gradient.amplitude, 0.0])
+    else:
+        times, values = gradient.delay + np.asarray(gradient.tt, dtype=float), np.asarray(gradient.waveform, dtype=float)
+    inside = times[(times > start) & (times < end)]
+    grid = np.concatenate([[start], inside, [end]])
+    return float(np.trapezoid(np.abs(np.interp(grid, times, values, left=0.0, right=0.0)), grid))
+
+
 def is_3d(seq) -> bool:
     """Whether the sequence phase-encodes along z (kz), i.e. is a 3D acquisition.
 
-    Rule: for each ADC block take the z-gradient moment accumulated since the most recent block that
-    has an RF pulse (the moment restarts at zero after that block, and includes the ADC block's own z
-    gradient). If the ADC blocks do not all have the same moment (spread above a relative and an
-    absolute tolerance), kz is phase encoded and the sequence is 3D. Otherwise it is 2D: this includes
-    pulseq-cest sequences with a bare ADC and no imaging readout, and multi-slice 2D sequences, which
-    move the slice with the RF frequency and keep the z gradients the same.
+    Two rules; either makes the sequence 3D.
+
+    - Between readouts: for each ADC block take the z-gradient moment accumulated since the most recent
+      block that has an RF pulse (the moment restarts at zero after that block, and includes the ADC
+      block's own z gradient). The ADC blocks do not all have the same moment (spread above a relative
+      and an absolute tolerance).
+    - Within a readout: a z gradient carries moment while an ADC samples, as in a single-shot 3D
+      readout that blips kz inside one long ADC. Every offset then has the same total moment, so the
+      first rule cannot see it.
+
+    Otherwise it is 2D: this includes pulseq-cest sequences with a bare ADC and no imaging readout, and
+    multi-slice 2D sequences, which move the slice with the RF frequency and keep the z gradients the same.
+
+    Not detected: a spin-echo 3D sequence that phase-encodes kz before the refocusing pulse, with one
+    ADC per kz step. The moment restarts at the refocusing pulse, so every ADC reads the same value.
     """
     moment, at_adc = 0.0, []
     for number, event in sorted(seq.block_events.items()):
         has_rf, has_gz, has_adc = event[1] != 0, event[4] != 0, event[5] != 0  # event: delay, rf, gx, gy, gz, adc, ext
+        block = seq.get_block(number) if has_gz else None
+        if has_gz and has_adc:
+            adc = block.adc
+            if _moment_in_window(block.gz, adc.delay, adc.delay + adc.num_samples * adc.dwell) > KZ_ABSOLUTE_TOLERANCE:
+                return True
         if has_rf:
             moment = 0.0
             continue
         if has_gz:
-            moment += _gradient_moment(seq.get_block(number).gz)
+            moment += _gradient_moment(block.gz)
         if has_adc:
             at_adc.append(moment)
     if not at_adc:

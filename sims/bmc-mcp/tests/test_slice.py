@@ -27,12 +27,15 @@ def sequences(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
         "3d": readout_seq(d / "3d.seq", kz=KZ),
         "3d-arbitrary": readout_seq(d / "3da.seq", kz=KZ, arbitrary_blip=True),
         "constant-kz": readout_seq(d / "const.seq", kz=[1, 1, 1, 1]),
+        "3d-single-shot": readout_seq(d / "3dss.seq", single_shot_kz=True),
+        "spoiler-after-adc": readout_seq(d / "spoil.seq", z_spoiler_after_adc=True),
         "cest": cest_seq(d / "cest.seq"),
     }
 
 
 @pytest.mark.parametrize("name, expected", [
-    ("2d", False), ("multislice", False), ("3d", True), ("3d-arbitrary", True), ("constant-kz", False), ("cest", False)])
+    ("2d", False), ("multislice", False), ("3d", True), ("3d-arbitrary", True), ("constant-kz", False), ("cest", False),
+    ("3d-single-shot", True), ("spoiler-after-adc", False)])
 def test_a_sequence_is_3d_when_kz_is_phase_encoded(sequences: dict[str, str], name: str, expected: bool) -> None:
     assert is_3d(_sequence(sequences[name])) is expected
 

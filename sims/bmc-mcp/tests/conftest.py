@@ -95,12 +95,14 @@ def small_brain(directory: Path) -> Path:
 
 
 def readout_seq(path: Path, offsets: list[float] = (-300.0, -2.0, 0.0, 3.5), kz: list[int] | None = None, slices: int = 1, nx: int = 16,
-                arbitrary_blip: bool = False) -> str:
+                arbitrary_blip: bool = False, single_shot_kz: bool = False, z_spoiler_after_adc: bool = False) -> str:
     """The CEST preparation of :func:`cest_seq` followed per offset by a slice-selective excitation and a gradient-echo readout.
 
     ``kz`` lists the kz phase-encode step of each offset (a z blip before the readout; none when omitted, a 2D sequence);
     ``arbitrary_blip`` writes the z blip as an arbitrary gradient instead of a trapezoid;
-    ``slices`` > 1 excites that many slices per offset by shifting the RF frequency and reads each out, as multi-slice 2D does.
+    ``slices`` > 1 excites that many slices per offset by shifting the RF frequency and reads each out, as multi-slice 2D does;
+    ``single_shot_kz`` blips kz twice inside the one ADC of each offset (single-shot 3D: the same z moment at every ADC);
+    ``z_spoiler_after_adc`` puts a z spoiler in the readout block after the ADC has stopped sampling (still 2D).
     """
     import pypulseq as pp
 
@@ -127,7 +129,17 @@ def readout_seq(path: Path, offsets: list[float] = (-300.0, -2.0, 0.0, 3.5), kz:
                 blip = (pp.make_extended_trapezoid_area(channel="z", grad_start=0, grad_end=0, area=area, system=system)[0] if arbitrary_blip
                         else pp.make_trapezoid(channel="z", area=area, duration=1e-3, system=system))
                 seq.add_block(blip)
-            seq.add_block(gx, adc)
+            if single_shot_kz:
+                # Two 0.2 ms kz blips of 20 1/m at 0.6 and 1.4 ms, inside the 2 ms the ADC samples.
+                start, top = gx.rise_time + 0.5e-3, 1e5
+                times = np.array([0.0, start, start + 1e-4, start + 2e-4, start + 3e-4, start + 8e-4, start + 9e-4, start + 1e-3, start + 1.1e-3])
+                blips = pp.make_extended_trapezoid(channel="z", amplitudes=np.array([0, 0, top, top, 0, 0, top, top, 0]), times=times, system=system)
+                seq.add_block(gx, adc, blips)
+            elif z_spoiler_after_adc:
+                after = pp.make_trapezoid(channel="z", area=200.0, duration=1e-3, delay=gx.rise_time + gx.flat_time + gx.fall_time, system=system)
+                seq.add_block(gx, adc, after)
+            else:
+                seq.add_block(gx, adc)
     seq.set_definition("offsets_ppm", list(offsets) if slices == 1 else [o for o in offsets for _ in range(slices)])
     seq.set_definition("M0_offset", offsets[0])
     seq.set_definition("B0", B0)
