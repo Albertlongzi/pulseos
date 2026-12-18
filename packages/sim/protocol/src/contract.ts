@@ -286,6 +286,18 @@ export interface SpectrumReply extends ReplyCommon {
 /** `simulate` structured result. */
 export type SimulateReply = ImageReply | SpectrumReply
 
+const mm = (value: number): string => String(Number(value.toPrecision(3)))
+
+/**
+ * The applied slice in one line, e.g. `axial · +3 mm · FOV 216 × 216 mm`.
+ * @param slice - what the engine reports.
+ * @returns the orientation, the position from the phantom centre and the in-plane size.
+ */
+export function describeSlice(slice: AppliedSlice): string {
+  const position = slice.position > 0 ? `+${mm(slice.position)}` : mm(slice.position)
+  return `${slice.orientation} · ${position} mm · FOV ${mm(slice.fov[0])} × ${mm(slice.fov[1])} mm`
+}
+
 const HEX64 = /^[0-9a-f]{64}$/
 const PARAMS_HASH = /^sha256:[0-9a-f]{64}$/
 
