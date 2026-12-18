@@ -91,7 +91,8 @@ def cut_slab(arrays: Sequence[np.ndarray], fov: Sequence[float], prescription: S
     if not -half <= position <= half:
         raise SliceError(f"slice position {position:g} mm is outside the phantom: the {prescription.orientation} range is "
                          f"-{half:g} to {half:g} mm from the centre")
-    k = min(int(math.floor(position / dw + n / 2)), n - 1)
+    # Rounded first: a position on a voxel boundary (float32 phantom extents blur it by ~1e-7) belongs to the upper voxel.
+    k = min(int(math.floor(round(position / dw + n / 2, 6))), n - 1)
     keep = {a: _extent(shape[a], sizes[a], prescription.fov) for a in (au, av)}
     cut = []
     for array in arrays:
