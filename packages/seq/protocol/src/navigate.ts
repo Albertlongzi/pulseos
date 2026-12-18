@@ -16,6 +16,8 @@ export interface TimeWindow { t0: number; t1: number }
 
 /** What the viewer should do: show revision `rev`, select `select` and frame `view`. */
 export interface NavigateRecord {
+  /** Sequence of `rev`; absent means the default sequence (`main`). */
+  sequence?: string
   rev: number
   select: string
   view: TimeWindow

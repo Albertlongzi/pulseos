@@ -5,6 +5,7 @@ import {
 } from '@pulseos/seq-protocol'
 import { CHANNELS, clampView, formatDuration, formatTime, type Viewport } from './geometry.ts'
 import { DARK, drawOverview, drawTracks, hitTest, layoutRows, LIGHT, type DrawInput, type Palette, type Row } from './draw.ts'
+import type { SequenceStart, ViewerSequence } from '../routes.ts'
 import type { ViewerSnapshot, ViewerStore } from './store.ts'
 import type { SchemeSource } from './theme.ts'
 import styles from './viewer.module.css'
@@ -88,6 +89,7 @@ export function Viewer({ sessionId, store, actions, scheme }: ViewerProps) {
 
   return (
     <div className={styles.root} data-pulseos-viewer={sessionId} data-theme={theme} tabIndex={-1}>
+      <SequenceTabs snap={snap} store={store} />
       <Toolbar snap={snap} store={store} shown={shown} latest={latest} />
       {snap.status === 'unavailable' && (
         <div className={styles.bannerBad} role="alert">
@@ -130,7 +132,7 @@ function Toolbar({ snap, store, shown, latest }: { snap: ViewerSnapshot; store: 
   const limits = snap.state?.profile.limits ?? {}
   return (
     <div className={styles.toolbar} role="toolbar" aria-label="Sequence viewer toolbar">
-      <span className={styles.chipBox}>seq <b>{snap.model?.seq ?? '—'}</b></span>
+      <span className={styles.chipBox} title="Sequence name in element IDs">seq <b>{snap.model?.seq ?? '—'}</b></span>
       <label className={styles.chipBox}>
         rev
         <select
@@ -181,12 +183,125 @@ function Toolbar({ snap, store, shown, latest }: { snap: ViewerSnapshot; store: 
   )
 }
 
+/**
+ * Display title of a sequence: its title, else its recipe's sequence name, else its ID.
+ * @param sequence - a sequence of the viewer state.
+ * @returns the label.
+ */
+export function sequenceTitle(sequence: Pick<ViewerSequence, 'id' | 'title' | 'seq'>): string {
+  return sequence.title ?? sequence.seq ?? sequence.id
+}
+
+type SequenceForm = { kind: 'new'; title: string; start: SequenceStart } | { kind: 'rename'; title: string } | { kind: 'delete' }
+
+/** The session's sequences as tabs: switch, add, rename and delete. */
+function SequenceTabs({ snap, store }: { snap: ViewerSnapshot; store: ViewerStore }) {
+  const [form, setForm] = useState<SequenceForm | null>(null)
+  const [busy, setBusy] = useState(false)
+  const state = snap.state
+  if (state === null) return null
+  const active = state.sequences.find(s => s.id === state.active)
+  const canCopy = (active?.latestRev ?? null) !== null
+  const run = async (action: () => Promise<boolean>) => {
+    setBusy(true)
+    try {
+      if (await action()) setForm(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault()
+    if (form === null || busy) return
+    switch (form.kind) {
+      case 'new': void run(() => store.createSequence(form.title, form.start)); break
+      case 'rename': if (active !== undefined) void run(() => store.renameSequence(active.id, form.title)); break
+      case 'delete': if (active !== undefined) void run(() => store.deleteSequence(active.id)); break
+    }
+  }
+  const onKey = (event: React.KeyboardEvent) => { if (event.key === 'Escape') setForm(null) }
+  return (
+    <>
+      <div className={styles.seqTabs} role="tablist" aria-label="Sequences in this session">
+        {state.sequences.map(sequence => (
+          <button
+            key={sequence.id}
+            type="button"
+            role="tab"
+            aria-selected={sequence.id === state.active}
+            className={sequence.id === state.active ? styles.seqTabOn : styles.seqTab}
+            title={`${sequence.id}${sequence.latestRev === null ? ' · not built yet' : ` · r${sequence.latestRev}`}`}
+            disabled={busy}
+            onClick={() => { if (sequence.id !== state.active) void run(() => store.selectSequence(sequence.id)) }}
+            onDoubleClick={() => { if (sequence.id === state.active) setForm({ kind: 'rename', title: sequenceTitle(sequence) }) }}
+          >
+            <span className={styles.seqTabName}>{sequenceTitle(sequence)}</span>
+            <span className={styles.faint}>{sequence.latestRev === null ? '—' : `r${sequence.latestRev}`}</span>
+            {sequence.building && <span className={styles.spinner} aria-label="Building" />}
+          </button>
+        ))}
+        <button
+          type="button"
+          className={styles.plain}
+          title="New sequence"
+          aria-label="New sequence"
+          disabled={busy}
+          onClick={() => { setForm({ kind: 'new', title: `Sequence ${state.sequences.length + 1}`, start: canCopy ? 'copy' : 'recipe' }) }}
+        >＋ New</button>
+        <span className={styles.spacer} />
+        <button type="button" className={styles.plain} disabled={busy || active === undefined} onClick={() => { if (active) setForm({ kind: 'rename', title: sequenceTitle(active) }) }}>Rename</button>
+        <button type="button" className={styles.plain} disabled={busy || state.sequences.length < 2} title={state.sequences.length < 2 ? 'A session keeps at least one sequence' : 'Delete the active sequence'} onClick={() => { setForm({ kind: 'delete' }) }}>Delete</button>
+      </div>
+      {form !== null && (
+        <form className={styles.seqForm} onSubmit={submit} onKeyDown={onKey} aria-label={form.kind === 'new' ? 'New sequence' : form.kind === 'rename' ? 'Rename sequence' : 'Delete sequence'}>
+          {form.kind === 'delete'
+            ? <span>Delete <b>{active === undefined ? '' : sequenceTitle(active)}</b>? Its history stays in the session log.</span>
+            : (
+              <label className={styles.seqField}>
+                {form.kind === 'new' ? 'Title' : 'New title'}
+                <input
+                  className={styles.input}
+                  value={form.title}
+                  maxLength={80}
+                  autoFocus
+                  onChange={(event) => { setForm({ ...form, title: event.target.value }) }}
+                />
+              </label>
+            )}
+          {form.kind === 'new' && (
+            <div className={styles.segmented} role="radiogroup" aria-label="Start from">
+              {([['copy', 'Copy current'], ['recipe', 'gre2d defaults'], ['empty', 'Empty']] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={form.start === value}
+                  className={form.start === value ? styles.segOn : undefined}
+                  disabled={value === 'copy' && !canCopy}
+                  onClick={() => { setForm({ ...form, start: value }) }}
+                >{label}</button>
+              ))}
+            </div>
+          )}
+          <span className={styles.spacer} />
+          <button type="submit" className={styles.primary} disabled={busy || (form.kind !== 'delete' && form.title.trim() === '')}>
+            {form.kind === 'new' ? (busy ? 'Creating…' : 'Create') : form.kind === 'rename' ? 'Save' : 'Delete'}
+          </button>
+          <button type="button" className={styles.plain} onClick={() => { setForm(null) }}>Cancel</button>
+        </form>
+      )}
+    </>
+  )
+}
+
 function EmptyState({ snap, store }: { snap: ViewerSnapshot; store: ViewerStore }) {
   if (snap.status === 'loading') return <div className={styles.empty}>Loading…</div>
   if ((snap.state?.revisions.length ?? 0) > 0) return <div className={styles.empty}>Loading r{snap.state!.revisions.at(-1)!.rev}…</div>
+  const several = (snap.state?.sequences.length ?? 0) > 1
+  const active = snap.state?.sequences.find(s => s.id === snap.state?.active)
   return (
     <div className={styles.empty}>
-      <div className={styles.emptyTitle}>No sequence built yet</div>
+      <div className={styles.emptyTitle}>{several && active !== undefined ? `${sequenceTitle(active)} is not built yet` : 'No sequence built yet'}</div>
       <div className={styles.muted}>Ask in chat, for example “Build the 2D GRE and show me the excitation pulse”, or start from the bundled recipe.</div>
       <button type="button" className={styles.primary} disabled={snap.state?.building === true || snap.status !== 'ready'} onClick={() => { void store.buildDefault() }}>
         {snap.state?.building === true ? 'Building…' : 'Build gre2d with defaults'}
