@@ -16,8 +16,9 @@ returns its model with roles derived from block contents (see ``pulseos_seq.adop
 
 Result: ``{"ok": true, "model": {...}}`` or ``{"ok": false, "error": {kind, message, line, traceback}}``.
 A recipe failure is a normal result (exit status 0); a malformed request exits with status 2.
-With ``confine``, the recipe and profile are read first (a ``.seq`` file is parsed after confinement), then the process confines itself with
-Landlock before any recipe code runs; if confinement is unavailable the build fails (``kind``
+With ``confine``, the recipe and profile are read first (a ``.seq`` file is parsed after confinement), then the
+process confines itself (Landlock on Linux, Seatbelt on macOS) before any recipe code runs; if confinement is
+unavailable the build fails (``kind``
 ``sandbox``) instead of running unconfined.
 """
 
@@ -61,7 +62,7 @@ def handle(request: dict[str, Any]) -> dict[str, Any]:
             filename = str(recipe_spec["path"])
             with open(filename, encoding="utf-8") as handle_file:
                 source = handle_file.read()
-        abi, failure = _confine(request)
+        confined, failure = _confine(request)
         if failure is not None:
             return failure
         recipe = load_recipe(source, filename)
@@ -71,7 +72,7 @@ def handle(request: dict[str, Any]) -> dict[str, Any]:
             model = build_sequence(recipe, profile, request.get("params"), request.get("seqPath"),
                                    request.get("baseParams"))
         model["warnings"] = sorted({str(w.message) for w in caught})
-        model["confinement"] = {"landlockAbi": abi} if request.get("confine") is not None else None
+        model["confinement"] = confined
         model["log"] = captured.getvalue()[-20000:]
         return {"ok": True, "model": model}
     except RecipeError as error:
@@ -80,8 +81,8 @@ def handle(request: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": {"kind": "io", "message": str(error), "line": None, "traceback": None}}
 
 
-def _confine(request: dict[str, Any]) -> tuple[int | None, dict[str, Any] | None]:
-    """Apply the requested confinement: ``(abi, None)``, or ``(None, failure result)``."""
+def _confine(request: dict[str, Any]) -> tuple[dict[str, object] | None, dict[str, Any] | None]:
+    """Apply the requested confinement: ``(description, None)``, or ``(None, failure result)``."""
     confinement = request.get("confine")
     if confinement is None:
         return None, None
@@ -93,7 +94,7 @@ def _confine(request: dict[str, Any]) -> tuple[int | None, dict[str, Any] | None
 
 
 def _read(request: dict[str, Any], seq_spec: dict[str, Any], profile: Any) -> dict[str, Any]:
-    abi, failure = _confine(request)
+    confined, failure = _confine(request)
     if failure is not None:
         return failure
     path = str(seq_spec["path"])
@@ -103,7 +104,7 @@ def _read(request: dict[str, Any], seq_spec: dict[str, Any], profile: Any) -> di
         warnings.simplefilter("always")
         model = read_sequence(path, name, profile)
     model["warnings"] = sorted({str(w.message) for w in caught})
-    model["confinement"] = {"landlockAbi": abi} if request.get("confine") is not None else None
+    model["confinement"] = confined
     model["log"] = captured.getvalue()[-20000:]
     return {"ok": True, "model": model}
 

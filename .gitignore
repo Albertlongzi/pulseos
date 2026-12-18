@@ -10,3 +10,6 @@ coverage/
 *.tsbuildinfo
 .pulseos-data/
 test-results/
+!sims/mrzero-mcp/tests/data/*.seq
+.pulseos-setup.lock/
+.pulseos-setup.lock.stale-*/

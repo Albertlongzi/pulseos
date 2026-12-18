@@ -27,10 +27,17 @@ packages/<group>/    PulseOS DSH plugins (pnpm workspace)
   seq/refs             [[element id]] references in user messages -> logged model context
   seq/viewer           Web client: right-sidebar waveform viewer, inspector, reference chips
   app/brand            Web client: PulseOS mark, wordmark and hero banner in DSH's brand slots
+  sim/protocol         pulseos.sim/1 MCP tool contract, simulation records, [[sim:...]] tokens
+  sim/library          parameter-set loader and resolver (pulseq-cest YAML library)
+  sim/service          ctx.pulseSim: the MCP client of simulation engines; queue, result cache, session runs
+  sim/tools            sim_run / sim_summary model tools, [[sim:...]] reference context
+  sim/viewer           Web client: right-sidebar Simulation page (image, k-space, ADC signal; Z-spectrum, MTRasym)
+sims/                MCP simulation engines, separate programs (mrzero-mcp: MRzero, AGPL, Docker; bmc-mcp: BMCTool, MIT)
 apps/pulseos/        cordis.patch.yml: the PulseOS overlay on a DSH profile
 profiles/scanner/    scanner profile JSON files, shared by TypeScript and Python
+profiles/sim-library/  simulation parameter library: pulseq-cest YAML entries, sidecars, parameter sets
 python/              pulseos_seq: recipes, SeqBuilder, element IDs, model JSON, build runner
-scripts/             bootstrap, DSH launcher, boot smoke
+scripts/             bootstrap, DSH launcher, boot smoke, sim-library sync
 ```
 
 ## Requirements
@@ -49,6 +56,10 @@ pnpm run bootstrap
 
 `bootstrap` checks out the DSH submodule, installs and builds it (`build:artifacts`, a few minutes), installs this workspace, builds the viewer bundle and creates the Python environment. Run it again after moving the DSH pin; after editing `packages/seq/viewer/src/client` or `packages/app/brand/src/client`, run `pnpm run build`.
 
+## Simulator (optional)
+
+The Simulation page and the `sim_*` tools run the sequence through a simulation engine: an MCP server that `ctx.pulseSim` starts on demand. Nothing to configure: open the Simulation tab and press Simulate. On a machine without Docker, the first run sets the engine up (a uv environment and the BrainWeb phantoms; minutes, needs network). `pnpm run sim:setup` does that ahead of time. On the lab GPU box, with the Docker image built (`docker build -t pulseos/mrzero-mcp:dev sims/mrzero-mcp`), the engine runs in Docker on GPU 0. See [sims/README.md](sims/README.md).
+
 ## Run
 
 ```sh
@@ -57,6 +68,8 @@ pnpm run dsh <profile> ... # any DSH profile with the overlay, e.g. `pnpm run ds
 ```
 
 In the Web UI, the sequence viewer opens on the right as soon as a session exists, showing "No sequence built yet" until something is built. Ask the model to build the sequence (for example "Build the 2D GRE"), or click "Build gre2d with defaults". If you close the viewer it stays closed for that session; reopen it from the right sidebar's "+" as "Sequence viewer". Click an element to inspect it, press `R` or "Reference in chat" to put it into your message, or type `@` and pick from "Sequence". Without a model key, the viewer's empty state can still build the default recipe. The toolbar's template picker builds one of pypulseq's example sequences (EPI, TSE, HASTE, MPRAGE, ...) as the next revision, and "Open .seq…" renders any `.seq` file read-only without adding it to the session.
+
+`web` without `--port` serves on the first free port from 3080 upward (3081, 3082… when another checkout on a shared server already holds 3080) and prints the chosen URL; open the `dsh web:` link, which carries the login token. An explicit `--port <port>` is used as given and fails if that port is taken.
 
 The launcher runs the DSH CLI from `dsh/` source and passes `apps/pulseos/cordis.patch.yml` as `--patch`. `DSH_HOME` defaults to `.dsh-home/` in this checkout, so development profiles and credentials stay out of `~/.dsh`; export `DSH_HOME` to override. A model call needs `DEEPSEEK_API_KEY` or a key saved on the Web Models page.
 
@@ -69,6 +82,8 @@ pnpm run test          # vitest: units, headless and browser composition tests (
 pnpm run smoke:boot    # keyless: boots `dsh web` with the overlay
 pnpm run build         # viewer client bundle (needed by `web` and the browser test)
 pnpm run test:python   # pytest, python/
+pnpm run test:sim      # pytest, sims/mrzero-mcp (needs `uv sync --project sims/mrzero-mcp`; torch is large)
+pnpm run test:sim:bmc  # pytest, sims/bmc-mcp (needs `uv sync --project sims/bmc-mcp`)
 ```
 
 ## How PulseOS uses DSH
@@ -80,6 +95,10 @@ pnpm run test:python   # pytest, python/
 ## Scanner profiles
 
 Scanner limits live in `profiles/scanner/<id>.json`. The default is `generic` (3 T, 40 mT/m, 150 T/m/s). See [profiles/scanner/README.md](profiles/scanner/README.md) for fields and how to select another scanner.
+
+## Simulation parameter library
+
+A simulation names a parameter set, a map from tissue to a pulseq-cest YAML entry in `profiles/sim-library/`. Engines read the same YAML, so one library serves MRzero and Bloch-McConnell engines. Entries from the upstream [pulseq-cest-library](https://github.com/kherz/pulseq-cest-library) are pinned by sidecar but not committed, because upstream has no license. The first simulation that needs them downloads them into `.pulseos-data/sim-library/` (`pnpm run sim-library:sync` does it ahead of time). The Simulation panel simulates the revision the Sequence tab shows, with the set picked in its params picker (default per phantom: `brainweb-3t`, `tubes-3t`); every run records the set it used. See [profiles/sim-library/README.md](profiles/sim-library/README.md).
 
 ## License
 
