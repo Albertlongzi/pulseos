@@ -48,7 +48,9 @@ beforeAll(async () => {
   await ctx.plugin(PulseSimService, {
     dataDir, defaultEngine: 'fake',
     defaultParams: { 'brainweb-axial': 'brainweb-3t', tubes: 'tubes-3t', 'brain-cest': 'brainweb-3t-csf', 'fake/brain-cest': 'brainweb-3t' },
-    engines: { fake: { launcher: 'fake', fakeDelayMs: 0 } as EngineConfig }, idleShutdownMs: 0 })
+    engines: { fake: { launcher: 'fake', fakeDelayMs: 0 } as EngineConfig }, idleShutdownMs: 0,
+    // Nothing here may reach the real network: an upstream entry that is not synced is fetched from a closed port.
+    libraryBaseUrl: 'http://127.0.0.1:1' })
   sim = ctx.pulseSim
 }, 30_000)
 
@@ -110,6 +112,24 @@ describe('parameter set of a run', () => {
   it('needs a set: a phantom without a default and a request without a set fails with the choices', async () => {
     await expect(sim.run(session, { rev: 1, phantom: 'broken', author: 'user', cause: 't' })).rejects.toThrow(SimRequestError)
     await expect(sim.run(session, { rev: 1, phantom: 'broken', author: 'user', cause: 't' })).rejects.toThrow(/phantom "broken" has no default parameter set.*Sets for it:.*brainweb-3t/)
+  })
+})
+
+describe('MT and CEST pools of the entries in use', () => {
+  const yaml = 'water_pool: {f: 1, t1: 1, t2: 0.1}\nmt_pool: {f: 0.1, t1: 1, t2: 1e-5, k: 20, dw: 0}\ncest_pool:\n  amide: {f: 0.001, t1: 1, t2: 0.1, k: 30, dw: 3.5}\nb0: 3\n'
+
+  it('a water-only engine reports how many it ignored; the run record keeps it, also from the cache, and nothing else says so', async () => {
+    const fresh = await succeeded({ phantom: 'tubes', inlineParams: { name: 'pools', yaml } })
+    expect(fresh.params).toMatchObject({ set: 'pools', inline: true, ignoredPools: 2 })
+    expect(fresh.warnings).toEqual([])
+    const again = await succeeded({ phantom: 'tubes', inlineParams: { name: 'pools', yaml } })
+    expect(again).toMatchObject({ cached: true, params: { ignoredPools: 2 } })
+  })
+
+  it('a set without such pools leaves ignoredPools out, and the engine is reported as not simulating exchange', async () => {
+    const plain = await succeeded({ phantom: 'tubes' })
+    expect(plain.params).not.toHaveProperty('ignoredPools')
+    expect(sim.engines().find(e => e.id === 'fake')?.exchange).toBe(false)
   })
 })
 

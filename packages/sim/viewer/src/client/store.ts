@@ -1,7 +1,7 @@
 /** Per-session state of the Simulation page, shared by the page and the `[[sim:...]]` chips. */
 import type { ParamSetInfo } from '@pulseos/sim-library'
 import type { SequenceModel, ShownSequenceChannel } from '@pulseos/seq-protocol'
-import { decodePart, type SimPart, type SimRunRecord } from '@pulseos/sim-protocol'
+import { decodePart, type EngineState, type SimPart, type SimRunRecord } from '@pulseos/sim-protocol'
 import { SIM_CANCEL_PATH, SIM_CONNECT_PATH, SIM_RESULT_PATH, SIM_RUN_PATH, SIM_STATE_PATH, SHAPE_HEADER, type SimPanelState } from '../routes.ts'
 
 /** The sequence viewer's model route (`@pulseos/seq-viewer`); used to name ADC events. */
@@ -28,6 +28,8 @@ export interface SimSnapshot {
   readonly viewerRev: number | null
   /** Picker values; null means the viewer's revision (else the latest) / the configured default. */
   readonly pick: { rev: number | null; phantom: string | null; engine: string | null; params: string | null }
+  /** List the MT/CEST parameter sets an engine that simulates the water pool only would otherwise hide. */
+  readonly showExchangeSets: boolean
   readonly toast: string | null
   /** Bumped whenever a part or ADC name list finishes loading. */
   readonly loaded: number
@@ -35,7 +37,7 @@ export interface SimSnapshot {
 
 const INITIAL: SimSnapshot = {
   status: 'loading', error: null, state: null, pinnedRun: null, view: 'image', phase: false,
-  viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null }, toast: null, loaded: 0,
+  viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null }, showExchangeSets: false, toast: null, loaded: 0,
 }
 
 function api(path: string, params: Record<string, string | number>): string {
@@ -100,16 +102,56 @@ export function defaultParams(state: SimPanelState, phantom: string, engine: str
   return state.defaults.params[`${engine}/${phantom}`] ?? state.defaults.params[phantom]
 }
 
+/** What the params picker lists: `sets` plainly, `waterOnly` under a group that says the engine uses their water pool only. */
+export interface ParamChoices {
+  sets: ParamSetInfo[]
+  waterOnly: ParamSetInfo[]
+  /** MT/CEST sets this phantom has under an engine that ignores their pools, listed or not; the toggle's count. */
+  exchangeCount: number
+}
+
 /**
  * Sets the params picker offers for a phantom: sets made for it first, then the implicit
- * single-entry sets. Sets for other phantoms are left out.
+ * single-entry sets. Sets for other phantoms are left out. Under an engine that simulates the
+ * water pool only, sets with MT or CEST pools move to `waterOnly`, which holds them all when
+ * `showExchange` is set and otherwise only the chosen one, so the picker's value is always listed.
  * @param state - panel state.
  * @param phantom - phantom ID.
+ * @param engine - the engine the run goes to.
+ * @param showExchange - whether the hidden sets are revealed.
+ * @param chosen - the chosen set ID.
  * @returns the sets in picker order.
  */
-export function paramChoices(state: SimPanelState, phantom: string): ParamSetInfo[] {
+export function paramChoices(state: SimPanelState, phantom: string, engine: EngineState | undefined, showExchange: boolean, chosen: string): ParamChoices {
   const fits = state.paramSets.filter(set => set.phantoms.length === 0 || set.phantoms.includes(phantom))
-  return [...fits.filter(set => !set.implicit), ...fits.filter(set => set.implicit)]
+  const ordered = [...fits.filter(set => !set.implicit), ...fits.filter(set => set.implicit)]
+  if (engine === undefined || engine.exchange) return { sets: ordered, waterOnly: [], exchangeCount: 0 }
+  const exchange = ordered.filter(set => set.exchangePools > 0)
+  return {
+    sets: ordered.filter(set => set.exchangePools === 0),
+    waterOnly: exchange.filter(set => showExchange || set.id === chosen),
+    exchangeCount: exchange.length,
+  }
+}
+
+/**
+ * @param count - number of MT/CEST pools.
+ * @returns `1 MT/CEST pool`, `2 MT/CEST pools`.
+ */
+export function poolsText(count: number): string {
+  return `${count} MT/CEST pool${count === 1 ? '' : 's'}`
+}
+
+/**
+ * The note shown beside the picker when the chosen set has pools the engine will not simulate.
+ * @param state - panel state.
+ * @param engine - the engine the run goes to.
+ * @param setId - the chosen set ID.
+ * @returns the note, or null when nothing is ignored.
+ */
+export function exchangeNote(state: SimPanelState, engine: EngineState | undefined, setId: string): string | null {
+  const pools = state.paramSets.find(set => set.id === setId)?.exchangePools ?? 0
+  return engine === undefined || engine.exchange || pools === 0 ? null : `water pool only · ${poolsText(pools)} ignored`
 }
 
 export class SimStore {
@@ -195,9 +237,9 @@ export class SimStore {
     }
     if (this.disposed) return
     this.set({ state, status: 'ready', error: null })
-    // Progress is in memory on the host: poll while a job is queued or running, or an engine is starting.
+    // Progress is in memory on the host: poll while a job is queued or running, or an engine is starting or setting itself up.
     clearInterval(this.pollTimer)
-    if (state.jobs.length > 0 || state.engines.some(e => e.status === 'starting') || Date.now() < this.expectUntil) this.pollTimer = setInterval(() => { void this.refresh() }, 400)
+    if (state.jobs.length > 0 || state.engines.some(e => e.status === 'starting' || e.status === 'setup') || Date.now() < this.expectUntil) this.pollTimer = setInterval(() => { void this.refresh() }, 400)
   }
 
   /**
@@ -259,6 +301,7 @@ export class SimStore {
   pin(runId: string | null): void { this.set({ pinnedRun: runId }) }
   setView(view: SimView): void { this.set({ view }) }
   togglePhase(): void { this.set({ phase: !this.snapshot.phase }) }
+  toggleExchangeSets(): void { this.set({ showExchangeSets: !this.snapshot.showExchangeSets }) }
   setPick(patch: Partial<SimSnapshot['pick']>): void { this.set({ pick: { ...this.snapshot.pick, ...patch } }) }
   dismissToast(): void { this.set({ toast: null }) }
 
