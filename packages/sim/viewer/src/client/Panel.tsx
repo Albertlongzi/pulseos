@@ -1,9 +1,10 @@
 /** The Simulation page body. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { ImageRunRecord, SimRunRecord, SpectrumRunRecord } from '@pulseos/sim-protocol'
+import type { ParamSetInfo } from '@pulseos/sim-library'
+import type { ImageRunRecord, SimJob, SimRunRecord, SpectrumRunRecord } from '@pulseos/sim-protocol'
 import type { SimPanelState } from '../routes.ts'
 import { busiestSlice, cestMap, DARK, LIGHT, linePeak, mapDims, num, pixels, signalEnvelope, spectrumOf, spectrumTrace, voxelSpectrum, voxelWeights, type Palette, type PixelMode, type Spectrum, type SpectrumCurve, type TissueSpectra } from './draw.ts'
-import { defaultParams, paramChoices, phantomChoices, shownRun, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
+import { defaultParams, exchangeNote, paramChoices, phantomChoices, poolsText, shownRun, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
 import type { SchemeSource } from './theme.ts'
 import styles from './panel.module.css'
 
@@ -54,6 +55,13 @@ function prepareCanvas(canvas: HTMLCanvasElement, width: number, height: number)
 
 const seconds = (ms: number | undefined) => (ms === undefined ? '?' : ms >= 1000 ? `${num(ms / 1000)} s` : `${Math.round(ms)} ms`)
 
+/** What a running job reports, e.g. ` · line 12/64`; the engine's message wins over the counts. */
+function progressDetail(progress: SimJob['progress']): string {
+  if (progress === null) return ''
+  const text = progress.message ?? (progress.total === null ? '' : `${progress.done}/${progress.total}`)
+  return text === '' ? '' : ` · ${text}`
+}
+
 /** Total time and the phases the engine reported, e.g. `0.85 s (graph 24 ms · simulate 601 ms · recon 1 ms)`. */
 function timingText(timing: Record<string, number>): string {
   const phases = ([['graphMs', 'graph'], ['simulateMs', 'simulate'], ['recoMs', 'recon']] as const)
@@ -67,7 +75,7 @@ function runLabel(run: SimRunRecord, state: SimPanelState): string {
   return `r${run.rev} · ${run.phantom}${set === undefined || set === defaultParams(state, run.phantom, run.engine) ? '' : ` · ${set}`}${run.engine === state.defaults.engine ? '' : ` · ${run.engine}`}`
 }
 
-const SYNC_HINT = 'Not downloaded yet. Run `pnpm run sim-library:sync`, then reload.'
+const SYNC_HINT = 'Not downloaded yet; the first simulation with it downloads it (needs network).'
 
 export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
@@ -85,6 +93,7 @@ export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
   const job = state?.jobs.find(j => j.state === 'running') ?? state?.jobs[0] ?? null
   const engineId = snap.pick.engine ?? state?.defaults.engine ?? ''
   const engine = state?.engines.find(e => e.id === engineId) ?? null
+  const jobEngine = job === null ? null : state?.engines.find(e => e.id === job.engine) ?? null
   const failure = state?.lastFailure !== null && state?.lastFailure !== undefined && state.lastFailure.afterRuns === state.runs.length && job === null
     ? state.lastFailure : null
 
@@ -98,15 +107,26 @@ export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
         </div>
       )}
       {job !== null && (
-        <div className={styles.progress} role="status" aria-label="Simulation progress">
+        <div className={styles.progress} role="status" aria-label="Simulation progress" {...(jobEngine?.status === 'setup' ? { 'data-pulseos-sim-setup': '' } : {})}>
           <span className={styles.spinner} aria-hidden="true" />
-          <span>
-            {job.state === 'queued' ? 'Queued' : engine?.status === 'starting' && job.progress === null ? `Starting ${job.engine}` : 'Simulating'} r{job.rev} · {job.phantom}
-            {job.progress !== null && job.progress.total !== null ? ` · ${job.progress.message ?? `${job.progress.done}/${job.progress.total}`}` : ''}
-            {state!.jobs.length > 1 ? ` (+${state!.jobs.length - 1} queued)` : ''}
-          </span>
-          <span className={styles.bar}><span style={{ width: `${job.progress?.total ? Math.round(100 * job.progress.done / job.progress.total) : 0}%` }} /></span>
+          {jobEngine?.status === 'setup' ? (
+            <span>
+              Setting up the {job.engine} engine (first run)… {jobEngine.setup?.step}
+              {state!.jobs.length > 1 ? ` (+${state!.jobs.length - 1} queued)` : ''}
+            </span>
+          ) : (
+            <span>
+              {job.state === 'queued' ? 'Queued' : jobEngine?.status === 'starting' && job.progress === null ? `Starting ${job.engine}` : 'Simulating'} r{job.rev} · {job.phantom}
+              {progressDetail(job.progress)}
+              {state!.jobs.length > 1 ? ` (+${state!.jobs.length - 1} queued)` : ''}
+            </span>
+          )}
+          {jobEngine?.status !== 'setup' && <span className={styles.bar}><span style={{ width: `${job.progress?.total ? Math.round(100 * job.progress.done / job.progress.total) : 0}%` }} /></span>}
+          {jobEngine?.status === 'setup' && <span className={styles.spacer} />}
           <button type="button" className={styles.plain} onClick={() => { void store.cancel() }}>Cancel</button>
+          {jobEngine?.status === 'setup' && jobEngine.setup !== null && jobEngine.setup.log.length > 0 && (
+            <pre className={`${styles.trace} ${styles.progressLog}`}>{jobEngine.setup.log.join('\n')}</pre>
+          )}
         </div>
       )}
       {engine?.status === 'unavailable' && (
@@ -137,15 +157,20 @@ export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
   )
 }
 
+function SetOption({ set, isDefault }: { set: ParamSetInfo; isDefault: boolean }) {
+  return <option value={set.id} title={set.available ? set.description : SYNC_HINT}>{isDefault ? `${set.title} (default)` : set.title}</option>
+}
+
 function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPanelState; store: SimStore; busy: boolean }) {
   const latest = state.revisions.at(-1)
   const engineId = snap.pick.engine ?? state.defaults.engine
   const phantoms = phantomChoices(state, engineId)
   const engine = state.engines.find(e => e.id === engineId)
   const phantom = snap.pick.phantom ?? engine?.defaultPhantom ?? state.defaults.phantom
-  const sets = paramChoices(state, phantom)
   const params = snap.pick.params ?? defaultParams(state, phantom, engineId) ?? ''
-  const dot = engine?.status === 'ready' ? styles.ok : engine?.status === 'unavailable' ? styles.bad : engine?.status === 'starting' ? styles.chg : styles.faintDot
+  const choices = paramChoices(state, phantom, engine, snap.showExchangeSets, params)
+  const note = exchangeNote(state, engine, params)
+  const dot = engine?.status === 'ready' ? styles.ok : engine?.status === 'unavailable' ? styles.bad : engine?.status === 'starting' || engine?.status === 'setup' ? styles.chg : styles.faintDot
   return (
     <div className={styles.toolbar} role="toolbar" aria-label="Simulation toolbar">
       <label className={styles.chipBox}>
@@ -166,14 +191,22 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
         params
         <select className={styles.select} aria-label="Parameter set" value={params} onChange={(e) => { store.setPick({ params: e.target.value }) }}>
           {params === '' && <option value="" disabled>choose a set</option>}
-          {sets.map(set => (
-            <option key={set.id} value={set.id} disabled={!set.available} title={set.available ? set.description : SYNC_HINT}>
-              {set.id === defaultParams(state, phantom, engineId) ? `${set.title} (default)` : set.title}
-            </option>
-          ))}
+          {choices.sets.map(set => <SetOption key={set.id} set={set} isDefault={set.id === defaultParams(state, phantom, engineId)} />)}
+          {choices.waterOnly.length > 0 && (
+            <optgroup label={`${engineId} uses their water pool only`}>
+              {choices.waterOnly.map(set => <SetOption key={set.id} set={set} isDefault={set.id === defaultParams(state, phantom, engineId)} />)}
+            </optgroup>
+          )}
         </select>
       </label>
-      <label className={styles.chipBox} title={engine?.info ? `${engine.info.title} ${engine.info.engineVersion} · ${engine.info.device}${engine.info.gpu ? ` (${engine.info.gpu})` : ''} · ${engine.info.license}` : `${engineId}: ${engine?.status ?? 'unknown'} (starts on the first simulation)`}>
+      {choices.exchangeCount > 0 && (
+        <button type="button" className={snap.showExchangeSets ? `${styles.plain} ${styles.on}` : styles.plain} aria-pressed={snap.showExchangeSets}
+          title={`Show the parameter sets with MT or CEST pools; ${engineId} simulates their water pool only`} onClick={() => { store.toggleExchangeSets() }}>
+          MT/CEST sets ({choices.exchangeCount})
+        </button>
+      )}
+      {note !== null && <span className={styles.note}>{note}</span>}
+      <label className={styles.chipBox} title={engine?.info ? `${engine.info.title} ${engine.info.engineVersion} · ${engine.info.device}${engine.info.gpu ? ` (${engine.info.gpu})` : ''} · ${engine.info.license}` : `${engineId}: ${engine?.status === 'setup' ? 'setting up (first run)' : engine?.status ?? 'unknown'} (starts on the first simulation)`}>
         <span className={`${styles.dot} ${dot}`} aria-label={`engine ${engine?.status ?? 'unknown'}`} />
         <select className={styles.select} aria-label="Engine" value={engineId} onChange={(e) => { store.setPick({ engine: e.target.value, phantom: null, params: null }) }}>
           {state.engines.map(e => <option key={e.id} value={e.id}>{e.id}{e.info ? ` ${e.info.device}` : ''}</option>)}
@@ -259,6 +292,9 @@ function Result({ run, state, snap, store, actions, palette }: { run: SimRunReco
         {run.kind === 'spectrum'
           ? <span>{run.spectrum.points} offsets · {num(run.spectrum.offsetRange[0])} to {num(run.spectrum.offsetRange[1])} ppm · {num(run.spectrum.b0)} T</span>
           : <span>{run.grid.nx}×{run.grid.ny} · FOV {num(run.grid.fov[0] * 1e3)} mm · {run.stats.repetitions} TRs</span>}
+        {run.params?.ignoredPools !== undefined && (
+          <span title={`${run.engine} simulates the water pool only. Use the bmc engine for exchange effects.`}>{poolsText(run.params.ignoredPools)} ignored (water pool only)</span>
+        )}
         {run.warnings.map(w => <span key={w} className={styles.chg}>⚠ {w}</span>)}
       </div>
     </div>

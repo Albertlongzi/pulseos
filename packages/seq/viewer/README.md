@@ -8,15 +8,19 @@ The package has two faces:
 
 ## Host routes
 
-All routes take `sessionId`; `rev` defaults to the latest revision. The browser calls them through the authenticated DSH connection.
+Session routes take `sessionId`; `sequence` defaults to the session's active sequence and `rev` to that sequence's latest revision. The browser calls them through the authenticated DSH connection.
 
 | Route | Returns |
 |---|---|
-| `GET /api/pulseos.state` | revision records, the last failure, whether a build is running, the scanner profile |
+| `GET /api/pulseos.state` | the session's sequences and the active one; for the requested sequence its revision records, last failure and whether it is building; the scanner profile |
 | `GET /api/pulseos.model?rev=` | the sequence model JSON (rebuilt from the recorded recipe if the store lost it) |
 | `GET /api/pulseos.recipe?rev=` | recipe source |
 | `GET /api/pulseos.seq?rev=` | the `.seq` file as a download |
-| `POST /api/pulseos.build` | the empty state's "Build gre2d with defaults"; refused once a sequence exists, because later changes go through chat |
+| `POST /api/pulseos.build` | the empty state's "Build gre2d with defaults"; refused once the sequence has a revision, because later changes go through chat |
+| `POST /api/pulseos.build?template=<name>` | build a template as the active sequence's next revision (allowed at any time; earlier revisions stay in the history) |
+| `GET /api/pulseos.templates` | the template catalogue; no `sessionId` |
+| `POST /api/pulseos.read?name=<file>` | body: a `.seq` file (at most 64 MiB); returns its model with derived roles, or the read error (422). Nothing is recorded; no `sessionId` |
+| `POST /api/pulseos.sequences?op=` | `create` (`title`, `start` = `empty` \| `recipe` \| `copy`), `select`, `rename` (`title`) or `delete` of the sequence named by `sequence`; 409 with a message for an invalid request |
 
 ## Browser
 
@@ -28,14 +32,23 @@ The viewer is a right-sidebar page type, `pulseos-sequence`.
 - **Closing is respected:** if the user closes the Sequence tab, it stays closed for that session: on later messages, new revisions and page reloads. The choice is stored per session in `localStorage`. A Sequence tab inside a collapsed sidebar is left collapsed.
 - It is also listed in the right sidebar's guide as "Sequence viewer".
 
+- **Sequence tabs:** one tab per sequence in the session, with its latest revision; the active one is selected. Click a tab to switch (the chat's `seq_*` tools follow), "＋ New" to add one (copy of the current sequence, the gre2d defaults, or empty), Rename (or double-click the active tab) and Delete (with a confirmation; a session keeps at least one sequence). The viewer follows the active sequence wherever it is changed, resetting the shown revision, selection and view.
 - **Toolbar:**
-  - sequence name;
+  - sequence name (the recipe's name used in element IDs);
   - revision picker (newest first, with kind, cause and timing); an older revision is shown read-only with a "Back to latest" banner;
   - Fit all, 1 TR, 2 TR, Selected;
   - TR stepping;
   - scanner-profile badge (the limits are in its tooltip);
   - timing counter, which cycles through violations;
-  - `.seq` export.
+  - `.seq` export;
+  - "New…": opens the "Start from template" page (below);
+  - "Open .seq…": renders a `.seq` file read-only (see below).
+- **"Start from template" page:** replaces the viewer body while open; it is the empty state of a session with no revision, and "New…" opens it over an existing sequence ("Back to rN" returns).
+  - A grid of the template catalogue (`gre2d` and pypulseq's example sequences: GRE, radial GRE, UTE, EPI, spin-echo EPI, TSE, HASTE, MPRAGE), filterable by source (PulseOS / pypulseq examples) and by search. Each card has a waveform thumbnail, the repetition count and the duration.
+  - Clicking a card opens its preview: larger waveforms with RF/Gz/Gy/Gx/ADC lanes, the description, roles, and duration, repetitions, blocks, RF pulses, peak gradient, parameters and timing-check result. `←`/`→` step through the shown templates; "Use this template" (or double-clicking a card) builds it as the next revision through `POST /api/pulseos.build?template=`.
+  - Previews are bundled data, not builds: `src/client/template-previews.json` holds each template's first repetitions with a readout (dummy scans are skipped), sampled to 200 points per track, with idle stretches longer than a fifth of the window cut and drawn as axis breaks. Regenerate it after adding or changing a template with `dsh/node_modules/.bin/tsx packages/seq/viewer/scripts/template-previews.ts`; a unit test fails when a catalogue template has no preview.
+  - "Start from scratch": a description (with a few ideas to start from) is sent to the session's model as a user message, asking it to write a new recipe with the existing sequence tools (`seq_build`, then `seq_edit_recipe` with a whole new source). The page closes, and the model's build arrives as the next revision.
+  - A new revision from any source closes the page.
 - **Overview strip:** the whole sequence with alternating repetition shading, RF positions and a draggable viewport brush.
 - **Tracks** in the default order RF |B1|, RF phase (collapsed, expandable), Gz, Gy, Gx, ADC, under a time ruler and a lane of pulseq blocks labelled by role.
   - The three gradient tracks share one scale, with dashed lines at the scanner profile's ±max gradient.
@@ -57,8 +70,9 @@ The viewer is a right-sidebar page type, `pulseos-sequence`.
   - Tabs: Properties (values, and what varies across instances), Changes (parameter delta, role diff and recipe diff against the parent revision) and Timing.
   - It shows the fingerprint status against the parent revision.
   - It shows the recipe lines that emit the element, with a "Discuss in chat" action.
+- **Read-only `.seq` files:** "Open .seq…" sends the file to the host, which reads it with pypulseq in the confined runner and derives roles from block contents (`rep` per excitation, inner loop `n` for repeats within a repetition). The viewer shows it in place of the session's sequence with a "Read-only render of <file>" banner and "Close file". The file adds no revision and nothing reaches the model: the revision picker, `.seq` export, "Reference in chat" and `R` are hidden, and the inspector has no recipe or change history. A chat navigation or chip click closes the file first. A file pypulseq cannot read shows a toast and leaves the session's sequence shown.
 - **States:**
-  - empty: "No sequence built yet", with a build action;
+  - empty: the "Start from template" page, saying "No sequence built yet", with "Build gre2d with defaults" and "Open .seq…" in its header;
   - building: a spinner on the revision control;
   - build failed: a banner with the error and recipe line, the traceback, and "Reference error in chat", while the last good revision stays shown;
   - backend unavailable: a banner with Retry;
@@ -112,6 +126,9 @@ Deferred to M5:
 - **Restore from the revision picker.** Restore today goes through chat (`seq_restore`).
 
 Not yet built:
+- **References across sequences** — `[[id]]` chips and assistant references resolve against the active sequence. Two sequences from the same recipe share element IDs (`gre2d:…`), so a reference made while another sequence was active resolves against the one active now.
+- **Parameters for pypulseq templates** — the vendored examples have no `PARAMS`; their values live in the recipe's `main()` and change through `seq_edit_recipe`. Their derived roles have no recipe source lines.
+- **Uploading sequence generation code** — only `.seq` files are rendered (POS-43).
 - **k-space lines for non-Cartesian or blipped readouts** — `ky`/`kz` count gradient area that ends before the first ADC's centre in each repetition, so they suit Cartesian phase/partition encoding; a gradient played during the ADC is not counted, and later ADCs in the same repetition are not addressable by k-space line (use loop indices or an element ID).
 - **Narrow-screen layouts** — below 900 px only the recipe pane is hidden; the tab and bottom-sheet layouts are not built.
 - **Measure tool, phase-encode ladder overlay, URL-hash view state, drag-to-composer and `[[` autocomplete.** The `@` source replaces `[[`, because DSH trigger characters are only `/` and `@`.

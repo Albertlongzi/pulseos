@@ -29,6 +29,8 @@
 .plain:hover { color: var(--text); background: var(--panel2); }
 .primary { height: 26px; padding: 0 10px; border: 1px solid var(--text); border-radius: var(--r); background: var(--text); color: var(--bg) !important; cursor: pointer; font-weight: 600; }
 .primary:disabled { opacity: .5; cursor: default; }
+.plain.on { color: var(--text); background: var(--panel2); box-shadow: inset 0 -2px 0 var(--accent); }
+.note { color: var(--muted); font: 11px var(--mono); }
 .linkButton { border: none; background: none; padding: 0 4px; color: var(--accent) !important; cursor: pointer; text-decoration: underline; }
 .spacer { flex: 1; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
@@ -40,7 +42,8 @@ span.chg.dot, .dot.chg { background: var(--chg); }
 .spinner { width: 12px; height: 12px; border: 2px solid var(--line2); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; display: inline-block; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
-.progress { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); }
+.progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); }
+.progressLog { flex: 1 0 100%; margin: 0; }
 .bar { flex: 1; min-width: 60px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .bannerBad, .bannerInfo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
