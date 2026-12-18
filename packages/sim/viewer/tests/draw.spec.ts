@@ -1,7 +1,7 @@
 /** Pixel mapping and signal envelopes of the Simulation page. */
 import { describe, expect, it } from 'vitest'
 import { busiestSlice, cestMap, linePeak, mtrAsym, num, pixels, signalEnvelope, spectrumOf, spectrumTrace, voxelSpectrum, type TissueSpectra } from '../src/client/draw.ts'
-import { paramChoices, phantomChoices, shownRun, targetRev, type PartArray, type SimSnapshot } from '../src/client/store.ts'
+import { exchangeNote, paramChoices, phantomChoices, shownRun, targetRev, type PartArray, type SimSnapshot } from '../src/client/store.ts'
 import type { SimPanelState } from '../src/routes.ts'
 
 const array = (values: [number, number][], rows: number, cols: number): PartArray => ({ rows, cols, data: new Float32Array(values.flat()) })
@@ -40,7 +40,9 @@ describe('signal', () => {
   })
 })
 
-const set = (id: string, phantoms: string[], implicit: boolean) => ({ id, phantoms, implicit }) as SimPanelState['paramSets'][number]
+const ids = (sets: { id: string }[]) => sets.map(s => s.id)
+
+const set = (id: string, phantoms: string[], implicit: boolean, exchangePools = 0) => ({ id, phantoms, implicit, exchangePools }) as SimPanelState['paramSets'][number]
 
 const run = (id: string, rev: number, phantom = 'tubes') => ({ id, rev, phantom, engine: 'mrzero' }) as SimPanelState['runs'][number]
 
@@ -73,7 +75,47 @@ describe('store helpers', () => {
 
   it('offers sets for the phantom first, then single-entry sets, and none made for another phantom', () => {
     const sets = { ...state, paramSets: [set('a', ['tubes'], false), set('e', [], true), set('b', ['brainweb-axial'], false), set('c', ['tubes'], false)] } as SimPanelState
-    expect(paramChoices(sets, 'tubes').map(s => s.id)).toEqual(['a', 'c', 'e'])
+    const choices = paramChoices(sets, 'tubes', sets.engines[0], false, 'a')
+    expect(choices.sets.map(s => s.id)).toEqual(['a', 'c', 'e'])
+  })
+
+  describe('MT/CEST sets', () => {
+    const pools = { ...state, paramSets: [set('plain', [], false), set('cest', [], false, 3), set('w', [], true), set('arginine', [], true, 1), set('other', ['voxel'], true, 2)] } as SimPanelState
+    const waterOnly = pools.engines[0]!
+    const exchange = { ...waterOnly, id: 'bmc', exchange: true }
+
+    it('hides them under an engine that simulates the water pool only, and counts the ones for the phantom', () => {
+      const choices = paramChoices(pools, 'tubes', waterOnly, false, 'plain')
+      expect(ids(choices.sets)).toEqual(['plain', 'w'])
+      expect(choices.waterOnly).toEqual([])
+      expect(choices.exchangeCount).toBe(2)
+    })
+
+    it('lists them in their own group once revealed, in picker order', () => {
+      const choices = paramChoices(pools, 'tubes', waterOnly, true, 'plain')
+      expect(ids(choices.sets)).toEqual(['plain', 'w'])
+      expect(ids(choices.waterOnly)).toEqual(['cest', 'arginine'])
+    })
+
+    it('always lists the chosen set, even a hidden one, and only that one', () => {
+      const choices = paramChoices(pools, 'tubes', waterOnly, false, 'arginine')
+      expect(ids(choices.waterOnly)).toEqual(['arginine'])
+      expect(choices.exchangeCount).toBe(2)
+    })
+
+    it('keeps everything in one plain list under an engine that simulates exchange', () => {
+      const choices = paramChoices(pools, 'tubes', exchange, false, 'plain')
+      expect(ids(choices.sets)).toEqual(['plain', 'cest', 'w', 'arginine'])
+      expect(choices.waterOnly).toEqual([])
+      expect(choices.exchangeCount).toBe(0)
+    })
+
+    it('notes what the engine ignores only for a chosen set that has pools', () => {
+      expect(exchangeNote(pools, waterOnly, 'arginine')).toBe('water pool only · 1 MT/CEST pool ignored')
+      expect(exchangeNote(pools, waterOnly, 'cest')).toBe('water pool only · 3 MT/CEST pools ignored')
+      expect(exchangeNote(pools, waterOnly, 'plain')).toBeNull()
+      expect(exchangeNote(pools, exchange, 'cest')).toBeNull()
+    })
   })
 
   it('offers an engine\'s own default phantom before it has started', () => {
