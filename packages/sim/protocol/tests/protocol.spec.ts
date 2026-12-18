@@ -26,6 +26,8 @@ describe('pulseos.sim/1 replies', () => {
     expect(parseSimulateReply({ ...reply, params }).params).toEqual(params)
     expect(parseSimulateReply(reply).params).toBeUndefined()
     expect(() => parseSimulateReply({ ...reply, params: { ...params, tissues: { gm: { entry: 'e' } } } })).toThrow('params for tissue "gm"')
+    expect(parseSimulateReply({ ...reply, params: { ...params, ignoredPools: 2 } }).params?.ignoredPools).toBe(2)
+    for (const ignoredPools of [-1, 1.5, '1']) expect(() => parseSimulateReply({ ...reply, params: { ...params, ignoredPools } })).toThrow('ignoredPools')
   })
 
   it('rejects replies that could escape the result directory or lack parts', () => {

@@ -8,18 +8,19 @@ The package has two faces:
 
 ## Host routes
 
-Session routes take `sessionId`; `rev` defaults to the latest revision. The browser calls them through the authenticated DSH connection.
+Session routes take `sessionId`; `sequence` defaults to the session's active sequence and `rev` to that sequence's latest revision. The browser calls them through the authenticated DSH connection.
 
 | Route | Returns |
 |---|---|
-| `GET /api/pulseos.state` | revision records, the last failure, whether a build is running, the scanner profile |
+| `GET /api/pulseos.state` | the session's sequences and the active one; for the requested sequence its revision records, last failure and whether it is building; the scanner profile |
 | `GET /api/pulseos.model?rev=` | the sequence model JSON (rebuilt from the recorded recipe if the store lost it) |
 | `GET /api/pulseos.recipe?rev=` | recipe source |
 | `GET /api/pulseos.seq?rev=` | the `.seq` file as a download |
-| `POST /api/pulseos.build` | the empty state's "Build gre2d with defaults"; refused once a sequence exists, because later changes go through chat |
-| `POST /api/pulseos.build?template=<name>` | build a template as the next revision (allowed at any time; earlier revisions stay in the history) |
+| `POST /api/pulseos.build` | the empty state's "Build gre2d with defaults"; refused once the sequence has a revision, because later changes go through chat |
+| `POST /api/pulseos.build?template=<name>` | build a template as the active sequence's next revision (allowed at any time; earlier revisions stay in the history) |
 | `GET /api/pulseos.templates` | the template catalogue; no `sessionId` |
 | `POST /api/pulseos.read?name=<file>` | body: a `.seq` file (at most 64 MiB); returns its model with derived roles, or the read error (422). Nothing is recorded; no `sessionId` |
+| `POST /api/pulseos.sequences?op=` | `create` (`title`, `start` = `empty` \| `recipe` \| `copy`), `select`, `rename` (`title`) or `delete` of the sequence named by `sequence`; 409 with a message for an invalid request |
 
 ## Browser
 
@@ -31,8 +32,9 @@ The viewer is a right-sidebar page type, `pulseos-sequence`.
 - **Closing is respected:** if the user closes the Sequence tab, it stays closed for that session: on later messages, new revisions and page reloads. The choice is stored per session in `localStorage`. A Sequence tab inside a collapsed sidebar is left collapsed.
 - It is also listed in the right sidebar's guide as "Sequence viewer".
 
+- **Sequence tabs:** one tab per sequence in the session, with its latest revision; the active one is selected. Click a tab to switch (the chat's `seq_*` tools follow), "＋ New" to add one (copy of the current sequence, the gre2d defaults, or empty), Rename (or double-click the active tab) and Delete (with a confirmation; a session keeps at least one sequence). The viewer follows the active sequence wherever it is changed, resetting the shown revision, selection and view.
 - **Toolbar:**
-  - sequence name;
+  - sequence name (the recipe's name used in element IDs);
   - revision picker (newest first, with kind, cause and timing); an older revision is shown read-only with a "Back to latest" banner;
   - Fit all, 1 TR, 2 TR, Selected;
   - TR stepping;
@@ -112,6 +114,7 @@ Deferred to M5:
 - **Restore from the revision picker.** Restore today goes through chat (`seq_restore`).
 
 Not yet built:
+- **References across sequences** — `[[id]]` chips and assistant references resolve against the active sequence. Two sequences from the same recipe share element IDs (`gre2d:…`), so a reference made while another sequence was active resolves against the one active now.
 - **Parameters for pypulseq templates** — the vendored examples have no `PARAMS`; their values live in the recipe's `main()` and change through `seq_edit_recipe`. Their derived roles have no recipe source lines.
 - **Uploading sequence generation code** — only `.seq` files are rendered (POS-43).
 - **k-space lines for non-Cartesian or blipped readouts** — `ky`/`kz` count gradient area that ends before the first ADC's centre in each repetition, so they suit Cartesian phase/partition encoding; a gradient played during the ADC is not counted, and later ADCs in the same repetition are not addressable by k-space line (use loop indices or an element ID).
