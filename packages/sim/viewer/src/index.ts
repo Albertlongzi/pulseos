@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@pulseos/seq-service'
-import { SIM_PARTS, type SimPart } from '@pulseos/sim-protocol'
+import { parseSliceSettings, SIM_PARTS, type SimPart } from '@pulseos/sim-protocol'
 import { ResultUnavailableError, SimRequestError } from '@pulseos/sim-service'
 import { SHAPE_HEADER, SIM_CANCEL_PATH, SIM_CONNECT_PATH, SIM_RESULT_PATH, SIM_RUN_PATH, SIM_STATE_PATH, type SimPanelState } from './routes.ts'
 
@@ -85,12 +85,18 @@ export function apply(ctx: Context): void {
     const session = sessionOf(url)
     if (session instanceof Response) return session
     const rev = url.searchParams.get('rev')
+    let settings
+    try {
+      settings = parseSliceSettings({ slice: url.searchParams.get('slice'), orientation: url.searchParams.get('orientation'), fov: url.searchParams.get('fov') })
+    } catch (error) {
+      return problem(400, (error as Error).message)
+    }
     const job = await sim.run(session, {
       ...(rev === null || rev === '' || rev === 'latest' ? {} : { rev: Number(rev) }),
       ...(url.searchParams.get('engine') ? { engine: url.searchParams.get('engine')! } : {}),
       ...(url.searchParams.get('phantom') ? { phantom: url.searchParams.get('phantom')! } : {}),
       ...(url.searchParams.get('params') ? { params: url.searchParams.get('params')! } : {}),
-      author: 'user', cause: 'simulated from the panel',
+      settings, author: 'user', cause: 'simulated from the panel',
     })
     void job.done.catch(() => undefined)
     return json({ id: job.id }, 202)

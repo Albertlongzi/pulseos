@@ -6,7 +6,12 @@ import type { EngineState, SimFailedRecord, SimJob, SimRunRecord } from '@pulseo
 export const SIM_STATE_PATH = '/api/pulseos.sim.state'
 /** `GET ?key=&part=image|kspace|signal|meta`: a stored array (complex64 bytes) or the result metadata. */
 export const SIM_RESULT_PATH = '/api/pulseos.sim.result'
-/** `POST ?sessionId=&rev=&engine=&phantom=&params=`: queue a simulation; replies `{ id }` at once. */
+/**
+ * `POST ?sessionId=&rev=&engine=&phantom=&params=&slice=&orientation=&fov=`: queue a simulation; replies `{ id }` at once.
+ * `slice` (mm from the phantom centre along the slice normal), `orientation` (`axial`, `coronal` or `sagittal`) and `fov`
+ * (mm, > 0) become the run's settings for a 2D sequence on a 3D phantom; omitted or empty means the engine's default.
+ * A bad value is a 400 naming it; nothing is queued.
+ */
 export const SIM_RUN_PATH = '/api/pulseos.sim.run'
 /** `POST ?sessionId=&id=`: cancel a job (all of the session's jobs without `id`). */
 export const SIM_CANCEL_PATH = '/api/pulseos.sim.cancel'
