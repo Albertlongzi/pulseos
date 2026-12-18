@@ -225,6 +225,17 @@ export function apply(ctx: Context): void {
         target.focus()
         return true
       },
+      async send(text) {
+        const conversation = ctx.sessions.scope(sessionId as SessionId)?.get('conversation')
+        if (conversation === undefined) return false
+        try {
+          await conversation.send(text)
+          return true
+        } catch (error) {
+          console.warn('pulseos-viewer: could not send to the chat', error)
+          return false
+        }
+      },
     }
   }
 

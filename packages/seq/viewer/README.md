@@ -39,8 +39,14 @@ The viewer is a right-sidebar page type, `pulseos-sequence`.
   - scanner-profile badge (the limits are in its tooltip);
   - timing counter, which cycles through violations;
   - `.seq` export;
-  - template picker: builds `gre2d` or one of pypulseq's example sequences (GRE, radial GRE, UTE, EPI, spin-echo EPI, TSE, HASTE, MPRAGE) as the next revision;
+  - "New…": opens the "Start from template" page (below);
   - "Open .seq…": renders a `.seq` file read-only (see below).
+- **"Start from template" page:** replaces the viewer body while open; it is the empty state of a session with no revision, and "New…" opens it over an existing sequence ("Back to rN" returns).
+  - A grid of the template catalogue (`gre2d` and pypulseq's example sequences: GRE, radial GRE, UTE, EPI, spin-echo EPI, TSE, HASTE, MPRAGE), filterable by source (PulseOS / pypulseq examples) and by search. Each card has a waveform thumbnail, the repetition count and the duration.
+  - Clicking a card opens its preview: larger waveforms with RF/Gz/Gy/Gx/ADC lanes, the description, roles, and duration, repetitions, blocks, RF pulses, peak gradient, parameters and timing-check result. `←`/`→` step through the shown templates; "Use this template" (or double-clicking a card) builds it as the next revision through `POST /api/pulseos.build?template=`.
+  - Previews are bundled data, not builds: `src/client/template-previews.json` holds each template's first repetitions with a readout (dummy scans are skipped), sampled to 200 points per track, with idle stretches longer than a fifth of the window cut and drawn as axis breaks. Regenerate it after adding or changing a template with `dsh/node_modules/.bin/tsx packages/seq/viewer/scripts/template-previews.ts`; a unit test fails when a catalogue template has no preview.
+  - "Start from scratch": a description (with a few ideas to start from) is sent to the session's model as a user message, asking it to write a new recipe with the existing sequence tools (`seq_build`, then `seq_edit_recipe` with a whole new source). The page closes, and the model's build arrives as the next revision.
+  - A new revision from any source closes the page.
 - **Overview strip:** the whole sequence with alternating repetition shading, RF positions and a draggable viewport brush.
 - **Tracks** in the default order RF |B1|, RF phase (collapsed, expandable), Gz, Gy, Gx, ADC, under a time ruler and a lane of pulseq blocks labelled by role.
   - The three gradient tracks share one scale, with dashed lines at the scanner profile's ±max gradient.
@@ -64,7 +70,7 @@ The viewer is a right-sidebar page type, `pulseos-sequence`.
   - It shows the recipe lines that emit the element, with a "Discuss in chat" action.
 - **Read-only `.seq` files:** "Open .seq…" sends the file to the host, which reads it with pypulseq in the confined runner and derives roles from block contents (`rep` per excitation, inner loop `n` for repeats within a repetition). The viewer shows it in place of the session's sequence with a "Read-only render of <file>" banner and "Close file". The file adds no revision and nothing reaches the model: the revision picker, `.seq` export, "Reference in chat" and `R` are hidden, and the inspector has no recipe or change history. A chat navigation or chip click closes the file first. A file pypulseq cannot read shows a toast and leaves the session's sequence shown.
 - **States:**
-  - empty: "No sequence built yet", with a build action, the template picker and "Open .seq…";
+  - empty: the "Start from template" page, saying "No sequence built yet", with "Build gre2d with defaults" and "Open .seq…" in its header;
   - building: a spinner on the revision control;
   - build failed: a banner with the error and recipe line, the traceback, and "Reference error in chat", while the last good revision stays shown;
   - backend unavailable: a banner with Retry;

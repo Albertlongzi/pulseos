@@ -1,12 +1,13 @@
 /** The sequence viewer tab body. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
-  resolve, resolveBetween, type Channel, type ResolvedElement, type RevisionRecord, type SequenceEvent, type SequenceModel, type SequenceTemplate,
+  resolve, resolveBetween, type Channel, type ResolvedElement, type RevisionRecord, type SequenceEvent, type SequenceModel,
 } from '@pulseos/seq-protocol'
 import { CHANNELS, clampView, formatDuration, formatTime, type Viewport } from './geometry.ts'
 import { DARK, drawOverview, drawTracks, hitTest, layoutRows, LIGHT, type DrawInput, type Palette, type Row } from './draw.ts'
 import type { ViewerSnapshot, ViewerStore } from './store.ts'
 import type { SchemeSource } from './theme.ts'
+import { TemplatePage } from './TemplatePage.tsx'
 import styles from './viewer.module.css'
 
 /** Actions the viewer needs from the host page. */
@@ -15,6 +16,8 @@ export interface ViewerActions {
   reference(id: string, rev: number | null): boolean
   /** Insert text into this session's composer. */
   quote(text: string): boolean
+  /** Send a message to this session's model as the user (queued behind a running turn). Resolves false on failure. */
+  send(text: string): Promise<boolean>
 }
 
 export interface ViewerProps {
@@ -84,12 +87,13 @@ export function Viewer({ sessionId, store, actions, scheme }: ViewerProps) {
 
   const latest = snap.state?.revisions.at(-1) ?? null
   const shown = snap.state?.revisions.find(r => r.rev === snap.shownRev) ?? null
+  const picker = snap.file === null && snap.status !== 'loading' && (snap.picker || (snap.state?.revisions.length ?? 0) === 0)
   const failure = snap.state?.lastFailure !== null && snap.state?.lastFailure !== undefined && snap.state.lastFailure.afterRev === (latest?.rev ?? null)
     ? snap.state.lastFailure : null
 
   return (
     <div className={styles.root} data-pulseos-viewer={sessionId} data-theme={theme} tabIndex={-1}>
-      <Toolbar snap={snap} store={store} shown={shown} latest={latest} />
+      {!picker && <Toolbar snap={snap} store={store} shown={shown} latest={latest} />}
       {snap.status === 'unavailable' && (
         <div className={styles.bannerBad} role="alert">
           Sequence backend unavailable — {snap.error}
@@ -111,8 +115,10 @@ export function Viewer({ sessionId, store, actions, scheme }: ViewerProps) {
           <button type="button" className={styles.linkButton} onClick={() => { void store.pin(null) }}>Back to latest r{latest.rev}</button>
         </div>
       )}
-      {snap.model === null || snap.index === null || snap.view === null
-        ? <EmptyState snap={snap} store={store} />
+      {picker
+        ? <TemplatePage snap={snap} store={store} actions={actions} closable={latest !== null} extra={latest === null ? <EmptyActions snap={snap} store={store} /> : null} />
+        : snap.model === null || snap.index === null || snap.view === null
+        ? <EmptyState snap={snap} />
         : <Workspace snap={snap} store={store} actions={actions} palette={palette} model={snap.model} view={snap.view} shown={snap.file === null ? shown : null} readOnly={snap.file !== null} />}
       {snap.toast !== null && <div className={styles.toast} role="status">{snap.toast}</div>}
     </div>
@@ -158,7 +164,15 @@ function Toolbar({ snap, store, shown, latest }: { snap: ViewerSnapshot; store: 
         {shown !== null && <span className={styles.kindTag}>{shown.kind}</span>}
         {snap.state?.building === true && <span className={styles.spinner} aria-label="Building" />}
       </label>}
-      <TemplatePicker snap={snap} store={store} />
+      <button
+        type="button"
+        className={styles.chipBox}
+        title="Start from a template or from scratch; earlier revisions stay in the history"
+        disabled={snap.status !== 'ready'}
+        onClick={() => { store.closeFile(); store.setPicker(true) }}
+      >
+        ⊞ New…
+      </button>
       <OpenSeqFile store={store} />
       <div className={styles.segmented}>
         <button type="button" onClick={() => { if (snap.model) store.setView({ t0: 0, t1: snap.model.duration }) }}>Fit all</button>
@@ -193,32 +207,6 @@ function Toolbar({ snap, store, shown, latest }: { snap: ViewerSnapshot; store: 
   )
 }
 
-/** Build a template (a bundled recipe: PulseOS's own or one of pypulseq's example sequences) as the next revision. */
-function TemplatePicker({ snap, store, label = 'Template…' }: { snap: ViewerSnapshot; store: ViewerStore; label?: string }) {
-  const templates = snap.templates ?? []
-  const groups: [string, SequenceTemplate[]][] = [
-    ['PulseOS', templates.filter(t => t.origin === 'pulseos')],
-    ['pypulseq examples', templates.filter(t => t.origin !== 'pulseos')],
-  ]
-  return (
-    <select
-      className={`${styles.chipBox} ${styles.select}`}
-      aria-label="Build from template"
-      title="Build a template as the next revision; earlier revisions stay in the history"
-      value=""
-      disabled={templates.length === 0 || snap.state?.building === true || snap.status !== 'ready'}
-      onChange={(event) => { if (event.target.value !== '') void store.buildTemplate(event.target.value) }}
-    >
-      <option value="">{snap.state?.building === true ? 'Building…' : label}</option>
-      {groups.filter(([, list]) => list.length > 0).map(([group, list]) => (
-        <optgroup key={group} label={group}>
-          {list.map(t => <option key={t.name} value={t.name} title={`${t.description} (${t.origin})`}>{t.title}</option>)}
-        </optgroup>
-      ))}
-    </select>
-  )
-}
-
 /** Choose a `.seq` file to render read-only. */
 function OpenSeqFile({ store, primary = false }: { store: ViewerStore; primary?: boolean }) {
   const input = useRef<HTMLInputElement | null>(null)
@@ -243,21 +231,21 @@ function OpenSeqFile({ store, primary = false }: { store: ViewerStore; primary?:
   )
 }
 
-function EmptyState({ snap, store }: { snap: ViewerSnapshot; store: ViewerStore }) {
-  if (snap.status === 'loading') return <div className={styles.empty}>Loading…</div>
+/** Loading placeholders while the session's sequence (or an uploaded file) is on its way. */
+function EmptyState({ snap }: { snap: ViewerSnapshot }) {
   if (snap.file?.status === 'reading') return <div className={styles.empty}>Reading {snap.file.name}…</div>
   if ((snap.state?.revisions.length ?? 0) > 0) return <div className={styles.empty}>Loading r{snap.state!.revisions.at(-1)!.rev}…</div>
+  return <div className={styles.empty}>Loading…</div>
+}
+
+/** Quick actions on the template page while the session has no sequence. */
+function EmptyActions({ snap, store }: { snap: ViewerSnapshot; store: ViewerStore }) {
   return (
-    <div className={styles.empty}>
-      <div className={styles.emptyTitle}>No sequence built yet</div>
-      <div className={styles.muted}>Ask in chat, for example “Build the 2D GRE and show me the excitation pulse”, start from the bundled recipe or a template, or open a .seq file to view it read-only.</div>
-      <div className={styles.emptyActions}>
-        <button type="button" className={styles.primary} disabled={snap.state?.building === true || snap.status !== 'ready'} onClick={() => { void store.buildDefault() }}>
-          {snap.state?.building === true ? 'Building…' : 'Build gre2d with defaults'}
-        </button>
-        <TemplatePicker snap={snap} store={store} label="Start from a template…" />
-        <OpenSeqFile store={store} />
-      </div>
+    <div className={styles.emptyActions}>
+      <button type="button" className={styles.primary} disabled={snap.state?.building === true || snap.status !== 'ready'} onClick={() => { void store.buildDefault() }}>
+        {snap.state?.building === true ? 'Building…' : 'Build gre2d with defaults'}
+      </button>
+      <OpenSeqFile store={store} />
     </div>
   )
 }
