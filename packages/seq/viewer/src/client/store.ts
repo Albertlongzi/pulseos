@@ -1,7 +1,7 @@
 /** Per-session viewer state shared by the viewer tab and the reference chips. */
 import {
   parseElementId, resolve, resolveBetween, ElementIdError, formatElementId,
-  type Channel, type NavigateRecord, type SequenceModel,
+  computeTrajectory, type Channel, type NavigateRecord, type SequenceModel, type Trajectory,
 } from '@pulseos/seq-protocol'
 import { BUILD_PATH, MODEL_PATH, RECIPE_PATH, SEQ_PATH, STATE_PATH, type ViewerState } from '../routes.ts'
 import { clampView, SequenceIndex, type Viewport } from './geometry.ts'
@@ -29,11 +29,14 @@ export interface ViewerSnapshot {
   readonly toast: string | null
   readonly flash: { ids: ReadonlySet<string>; at: number } | null
   readonly chips: number
+  /** Readout the k-space trajectory tab highlights: an ADC instance, its role-level ID or its block; null for none. */
+  readonly readout: string | null
 }
 
 const INITIAL: ViewerSnapshot = {
   status: 'loading', error: null, state: null, pinnedRev: null, shownRev: null, model: null, index: null, view: null,
   selection: null, hover: null, pulse: 0, recipe: null, phaseOpen: false, hidden: [], toast: null, flash: null, chips: 0,
+  readout: null,
 }
 
 function api(path: string, params: Record<string, string | number>): string {
@@ -83,6 +86,7 @@ export class ViewerStore {
   private pollTimer: ReturnType<typeof setInterval> | undefined
   private inflight: Promise<void> | undefined
   private disposed = false
+  private readonly trajectories = new WeakMap<SequenceModel, Trajectory>()
 
   constructor(readonly sessionId: string) {}
 
@@ -196,6 +200,25 @@ export class ViewerStore {
   setView(view: Viewport): void {
     if (this.snapshot.model === null) return
     this.set({ view: clampView(view, this.snapshot.model.duration) })
+  }
+
+  /** Highlight a readout in the k-space trajectory tab. */
+  focusReadout(id: string | null): void {
+    this.set({ readout: id })
+  }
+
+  /**
+   * k-space trajectory of a model, computed once per model.
+   * @param model - a model this store loaded.
+   * @returns the trajectory at every ADC sample.
+   */
+  trajectory(model: SequenceModel): Trajectory {
+    let trajectory = this.trajectories.get(model)
+    if (trajectory === undefined) {
+      trajectory = computeTrajectory(model)
+      this.trajectories.set(model, trajectory)
+    }
+    return trajectory
   }
 
   select(id: string | null): void {
