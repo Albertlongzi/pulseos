@@ -138,3 +138,10 @@ def test_the_server_stores_the_slice_in_the_reply_and_meta(tmp_path: Path, monke
     assert json.loads((tmp_path / key("s") / "meta.json").read_text())["slice"] == expected
     assert bad.isError and "orientation must be one of" in bad.content[0].text and "engine error" not in bad.content[0].text
     assert info["engineVersion"].endswith("+mrzero-mcp." + info["version"])
+
+
+def test_the_slab_module_is_the_same_in_both_engines() -> None:
+    from pathlib import Path
+
+    sims = Path(__file__).parents[2]
+    assert (sims / "mrzero-mcp/src/mrzero_mcp/slab.py").read_bytes() == (sims / "bmc-mcp/src/bmc_mcp/slab.py").read_bytes()

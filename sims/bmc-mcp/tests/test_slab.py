@@ -97,3 +97,10 @@ def test_settings_parse_to_a_prescription() -> None:
     assert SlicePrescription.parse({}) == SlicePrescription("axial", None, None)
     assert SlicePrescription.parse({"orientation": "coronal", "slice": -3, "fov": 90}) == SlicePrescription("coronal", -3.0, 90.0)
     assert not SlicePrescription.given({"slice": None}) and SlicePrescription.given({"fov": 1})
+
+
+def test_the_slab_module_is_the_same_in_both_engines() -> None:
+    from pathlib import Path
+
+    sims = Path(__file__).parents[2]
+    assert (sims / "bmc-mcp/src/bmc_mcp/slab.py").read_bytes() == (sims / "mrzero-mcp/src/mrzero_mcp/slab.py").read_bytes()
