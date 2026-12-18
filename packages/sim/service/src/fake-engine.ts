@@ -9,6 +9,15 @@
  * and returns an analytic Z-spectrum (a water dip and an amide dip whose depth depends on the
  * parameter set) over the sequence's `offsets_ppm`, or over -4 to 4 ppm when it defines none.
  *
+ * Phantom `brain-cest` is the 3D stand-in for the bmc engine's head (12 x 12 x 4 voxels, 200 x 200 x 80 mm). Like
+ * bmc it takes the slice settings `slice`, `orientation` and `fov` (checked by `parseSliceSettings`) and rejects
+ * any other setting. A sequence whose `Name` definition contains `3d` (as `gre3d` does) is treated as 3D and gets
+ * the whole volume, `maps` as `[T, nz, ny, nx]` and no `slice` in the reply (plus a warning when slice settings were
+ * sent). Every other sequence is 2D and gets one slice: the voxel slab holding `slice` (default 0 mm, the phantom
+ * centre) along the normal of `orientation`, cut to the centred `fov` square, `maps` as `[T, 1, nv, nu]`, and
+ * `slice` in the reply. A position outside the phantom is an input error; a `fov` beyond the phantom is clamped.
+ * The reported spectrum is the gm/wm mean over the voxels that were simulated.
+ *
  * Run: `node fake-engine.ts --out <dir> [--delay-ms N]`. Test hooks: phantom `broken` fails with
  * an engine error; a `.seq` text without `[ADC]` fails as invalid input.
  * @module @pulseos/sim-service/fake-engine
@@ -19,6 +28,7 @@ import { parseArgs } from 'node:util'
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
+import { parseSliceSettings, SLICE_ORIENTATIONS, type AppliedSlice } from '@pulseos/sim-protocol'
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, 'delay-ms': { type: 'string', default: '2' } } })
 if (values.out === undefined) throw new Error('fake-engine: --out is required')
@@ -31,10 +41,52 @@ const VIALS = [
 ]
 /** Grid of the fake 3D brain: wm inside r < 0.25, gm to 0.4, csf to 0.5 (fractions of the FOV), the same in every slice. */
 const BRAIN = { n: 12, nz: 4 }
+const BRAIN_DIMS = [BRAIN.n, BRAIN.n, BRAIN.nz] as const
+const BRAIN_EXTENT_MM = [200, 200, 80] as const
+const VOXEL_MM = BRAIN_EXTENT_MM.map((mm, axis) => mm / BRAIN_DIMS[axis]!)
 
 function brainTissue(x: number, y: number): number {
   const r = Math.hypot((x + 0.5) / BRAIN.n - 0.5, (y + 0.5) / BRAIN.n - 0.5)
   return r < 0.25 ? 2 : r < 0.4 ? 1 : r < 0.5 ? 0 : -1
+}
+
+/** The brain voxels a `brain-cest` simulation covers: the tissue index (or -1) of each, in `maps` order `[nk, nv, nu]`. */
+interface BrainCut { shape: [number, number, number]; tissue: Int8Array; slice?: AppliedSlice }
+
+const round3 = (value: number) => Math.round(value * 1e3) / 1e3
+const SLICE_KEYS = ['slice', 'orientation', 'fov']
+
+/** Whether the sequence is a 3D one: its `Name` definition contains `3d`. */
+const is3d = (seqText: string) => /^Name\s+\S*3d/im.test(seqText)
+
+function cutBrain(seqText: string, settings: Record<string, unknown>): BrainCut & { warnings: string[] } {
+  const given = parseSliceSettings(settings)
+  if (is3d(seqText)) {
+    const tissue = new Int8Array(BRAIN.nz * BRAIN.n * BRAIN.n)
+    for (let k = 0; k < BRAIN.nz; k++) for (let y = 0; y < BRAIN.n; y++) for (let x = 0; x < BRAIN.n; x++) tissue[(k * BRAIN.n + y) * BRAIN.n + x] = brainTissue(x, y)
+    return { shape: [BRAIN.nz, BRAIN.n, BRAIN.n], tissue, warnings: Object.keys(given).length === 0 ? [] : ['the sequence is 3D: slice, orientation and fov were ignored and the whole volume was simulated'] }
+  }
+  const orientation = given.orientation ?? 'axial'
+  const { normal, inPlane: [au, av] } = SLICE_ORIENTATIONS[orientation]
+  const position = given.slice ?? 0
+  const half = BRAIN_EXTENT_MM[normal] / 2
+  if (Math.abs(position) > half) throw new Error(`slice ${position} mm is outside the phantom (+/- ${half} mm along the ${orientation} normal)`)
+  const k = Math.min(BRAIN_DIMS[normal] - 1, Math.floor((position + half) / VOXEL_MM[normal]!))
+  const voxels = (axis: 0 | 1 | 2) => Math.max(1, Math.min(BRAIN_DIMS[axis], Math.round((given.fov ?? Infinity) / VOXEL_MM[axis]!)))
+  const [nu, nv] = [voxels(au), voxels(av)]
+  const [u0, v0] = [Math.floor((BRAIN_DIMS[au] - nu) / 2), Math.floor((BRAIN_DIMS[av] - nv) / 2)]
+  const tissue = new Int8Array(nu * nv)
+  for (let j = 0; j < nv; j++) {
+    for (let i = 0; i < nu; i++) {
+      const at = [0, 0, 0]
+      at[normal] = k
+      at[au] = u0 + i
+      at[av] = v0 + j
+      tissue[j * nu + i] = brainTissue(at[0]!, at[1]!)
+    }
+  }
+  const slice: AppliedSlice = { orientation, position: round3((k + 0.5) * VOXEL_MM[normal]! - half), thickness: round3(VOXEL_MM[normal]!), fov: [round3(nu * VOXEL_MM[au]!), round3(nv * VOXEL_MM[av]!)] }
+  return { shape: [1, nv, nu], tissue, slice, warnings: [] }
 }
 
 const PHANTOMS = [
@@ -112,6 +164,15 @@ function createServer(): McpServer {
       if (args.params === undefined) return text(`the fake engine needs a parameter set for the ${args.phantom} phantom`, true)
       const offsets = spectrumOffsets(args.seqText)
       const brain = args.phantom === 'brain-cest'
+      const settings = args.settings ?? {}
+      const unknown = Object.keys(settings).filter(key => !brain || !SLICE_KEYS.includes(key))
+      if (unknown.length > 0) return text(`the ${args.phantom} phantom does not take the setting${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')}`, true)
+      let cut: ReturnType<typeof cutBrain> | undefined
+      try {
+        cut = brain ? cutBrain(args.seqText, settings) : undefined
+      } catch (error) {
+        return text((error as Error).message, true)
+      }
       const names = ['csf', 'gm', 'wm']
       // Per tissue: the amide depth follows its entry's YAML; csf has none. The voxel uses the set's hash.
       const amideOf = (tissue: string) => {
@@ -119,9 +180,10 @@ function createServer(): McpServer {
         return tissue === 'csf' ? 0 : 0.02 + 0.08 * hashUnit(entry === undefined ? args.params!.hash : entry.yaml + tissue)
       }
       const tissueZ = (amide: number) => (ppm: number) => 1 - 0.95 * lorentzian(ppm, 0, 2.4) - amide * lorentzian(ppm, 3.5, 1)
-      // The reported spectrum of the brain is the gm/wm mean by voxel count; the voxel is its one tissue.
+      // The reported spectrum of the brain is the gm/wm mean by voxel count over the cut; the voxel is its one tissue.
       const counts = [0, 0, 0]
-      for (let y = 0; y < BRAIN.n; y++) for (let x = 0; x < BRAIN.n; x++) { const t = brainTissue(x, y); if (t >= 0) counts[t]! += BRAIN.nz }
+      for (const t of cut?.tissue ?? []) if (t >= 0) counts[t]!++
+      if (brain && counts[1]! + counts[2]! === 0) return text('the slice contains no brain tissue', true)
       const zOf = brain
         ? (ppm: number) => (counts[1]! * tissueZ(amideOf('gm'))(ppm) + counts[2]! * tissueZ(amideOf('wm'))(ppm)) / (counts[1]! + counts[2]!)
         : tissueZ(0.02 + 0.08 * hashUnit(args.params.hash))
@@ -148,7 +210,7 @@ function createServer(): McpServer {
       const reply = {
         resultKey: args.resultKey, kind: 'spectrum', parts: {
           spectrum: { file: 'spectrum.f32', shape: [3, n], dtype: 'float32' },
-          ...(brain ? { tissues: { file: 'tissues.f32', shape: [3, n], dtype: 'float32' }, maps: { file: 'maps.f32', shape: [3, BRAIN.nz, BRAIN.n, BRAIN.n], dtype: 'float32' } } : {}),
+          ...(brain ? { tissues: { file: 'tissues.f32', shape: [3, n], dtype: 'float32' }, maps: { file: 'maps.f32', shape: [3, ...cut!.shape], dtype: 'float32' } } : {}),
         },
         spectrum: {
           points: n, offsetRange: [Math.min(...offsets), Math.max(...offsets)], m0: null, m0Scans: 0, min: { ppm: lowest, z: zOf(lowest) },
@@ -157,7 +219,8 @@ function createServer(): McpServer {
           pools: ['water', 'amide'], b0: 3,
           ...(brain ? { tissues: names, meanOf: ['gm', 'wm'] } : {}),
         },
-        timing: { simulateMs: n * DELAY_MS }, warnings: [], device: 'cpu', phantomHash: brain ? 'sha256:fake-brain-cest-1' : 'sha256:fake-voxel-1',
+        timing: { simulateMs: n * DELAY_MS }, warnings: cut?.warnings ?? [], device: 'cpu', phantomHash: brain ? 'sha256:fake-brain-cest-1' : 'sha256:fake-voxel-1',
+        ...(cut?.slice === undefined ? {} : { slice: cut.slice }),
       }
       const target = join(OUT, args.resultKey)
       const staging = `${target}.${process.pid}.tmp`
@@ -166,15 +229,9 @@ function createServer(): McpServer {
       if (brain) {
         const tissues = new Float32Array(names.length * n)
         names.forEach((tissue, t) => offsets.forEach((ppm, i) => { tissues[t * n + i] = tissueZ(amideOf(tissue))(ppm) }))
-        const maps = new Float32Array(names.length * BRAIN.nz * BRAIN.n * BRAIN.n)
-        for (let k = 0; k < BRAIN.nz; k++) {
-          for (let y = 0; y < BRAIN.n; y++) {
-            for (let x = 0; x < BRAIN.n; x++) {
-              const t = brainTissue(x, y)
-              if (t >= 0) maps[((t * BRAIN.nz + k) * BRAIN.n + y) * BRAIN.n + x] = 1
-            }
-          }
-        }
+        const cells = cut!.tissue.length
+        const maps = new Float32Array(names.length * cells)
+        cut!.tissue.forEach((t, cell) => { if (t >= 0) maps[t * cells + cell] = 1 })
         await writeFile(join(staging, 'tissues.f32'), tissues)
         await writeFile(join(staging, 'maps.f32'), maps)
       }
