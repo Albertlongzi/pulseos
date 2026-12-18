@@ -11,7 +11,7 @@ import type { Progress } from '@pulseos/sim-protocol'
 import { EngineConnection, EngineToolError, EngineUnavailableError } from '../src/engine.ts'
 import { launchSpec, type ConcreteEngine } from '../src/launch.ts'
 
-const fake: ConcreteEngine = { launcher: 'fake', image: '', gpu: null, command: [], project: null, script: null, device: 'cpu', env: {}, memory: '1g', fakeDelayMs: 2, defaultPhantom: null }
+const fake: ConcreteEngine = { launcher: 'fake', image: '', gpu: null, command: [], project: null, script: null, device: 'cpu', env: {}, memory: '1g', fakeDelayMs: 2, defaultPhantom: null, exchange: false }
 const SEQ = `[BLOCKS]\n 1 10 1 0 0 1 0 0\n 2 10 0 1 0 0 1 0\n 3 10 0 1 0 0 1 0\n 4 10 0 1 0 0 1 0\n 5 10 0 1 0 0 1 0\n\n[ADC]\n1 8 100 0 0 0\n`
 const key = (c: string) => c.repeat(64)
 

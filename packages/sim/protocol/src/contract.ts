@@ -150,6 +150,8 @@ export interface AppliedParams {
   set: string
   hash: string
   tissues: Record<string, { entry: string; t1: number; t2: number; pd: number }>
+  /** MT and CEST pools of the entries in use that the engine did not simulate; absent when none. */
+  ignoredPools?: number
 }
 
 /** One point of a Z-spectrum. `mtrAsym` is Z(-ppm) - Z(+ppm), or null where it is not defined. */
@@ -263,6 +265,7 @@ export function parseSimulateReply(value: unknown): SimulateReply {
 
 function parseAppliedParams(value: unknown): void {
   if (!isObject(value) || typeof value.set !== 'string' || typeof value.hash !== 'string' || !isObject(value.tissues)) throw new Error('simulate returned invalid params')
+  if (value.ignoredPools !== undefined && (!Number.isInteger(value.ignoredPools) || (value.ignoredPools as number) < 0)) throw new Error('simulate returned invalid params: ignoredPools must be a non-negative integer')
   for (const [tissue, applied] of Object.entries(value.tissues)) {
     if (!isObject(applied) || typeof applied.entry !== 'string' || typeof applied.t1 !== 'number' || typeof applied.t2 !== 'number' || typeof applied.pd !== 'number') {
       throw new Error(`simulate returned invalid params for tissue "${tissue}"`)

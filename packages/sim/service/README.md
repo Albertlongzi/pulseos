@@ -20,7 +20,7 @@
 1. The service reads the revision's `.seq` from `ctx.pulseSeq.seqPath` and hashes it.
 2. It starts the engine if needed (first-run setup included, see below) and looks up the phantom and its tissues.
 3. It resolves the parameter set for those tissues (`resolveParams`), or wraps inline YAML as `{'*': yaml}`. An unknown set or a tissue the set does not cover finishes the job as an `input` failure with the library's message. An upstream entry that is not downloaded (or is stale) is fetched first: the job's progress reads "Fetching the parameter library", the library is read again and the run goes on. If the fetch fails (offline), the job fails as `input` with the library's message, which says to run `pnpm run sim-library:sync`, plus a sentence that the automatic download failed; the reason is in `<dataDir>/logs/sim-setup-library.log`. Inline parameters never fetch.
-4. It computes the result key: `sha256(protocol, seqHash, engine, engineVersion, phantomHash, params.hash, settings)`; two sets with the same YAML share results. If `dataDir/sim/<key>/meta.json` already exists, it records the run as `cached` without calling the engine.
+4. It computes the result key: `sha256(protocol, seqHash, engine, engineVersion, serverVersion, phantomHash, params.hash, settings)`, where `serverVersion` is the engine's MCP server version (`engine_info().version`), so a server release does not serve results whose metadata it would now write differently; two sets with the same YAML share results. If `dataDir/sim/<key>/meta.json` already exists, it records the run as `cached` without calling the engine.
 5. Otherwise it calls `simulate` with the `.seq` text and `params` inline. Progress feeds `jobsOf`; the deadline is `timeoutMs`.
 6. It appends `plugin:pulseos/sim-run` or `plugin:pulseos/sim-failed`. The run record is an image run (stats and grid) or a spectrum run (the Z-spectrum summary), following the engine's reply, and names the parameter set it used.
 
@@ -93,6 +93,7 @@ An engine's fields default by its ID (`resolveEngine`); a configured field overr
 | `project` / `script` (managed) | `sims/mrzero-mcp` / `mrzero-mcp` | `sims/bmc-mcp` / `bmc-mcp` |
 | `device` (`local`) | `auto` (cuda when available, else cpu) | `auto` (the engine runs on the CPU) |
 | `defaultPhantom` | `null`: the service's `defaultPhantom` | `brainweb-3d` |
+| `exchange` | `false`: the water pool only; the panel hides MT/CEST parameter sets and a run reports the pools it ignored (`ignoredPools`) | `true` |
 
 The parameter set of a request that names none comes from `defaultParams`: `bmc` on `brainweb-3d` uses `brainweb-cest-3t` (CEST pools for gm, wm and csf), mrzero on it `brainweb-3t`, and `bmc` on `voxel` `WM_3T_default_7pool_bmsim`. The upstream entries are downloaded when a run first needs them.
 
