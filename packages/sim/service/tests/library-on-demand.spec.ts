@@ -33,7 +33,7 @@ beforeEach(async () => {
   await writeFile(join(libraryDir, 'entries', `${ID}.meta.json`), JSON.stringify({
     id: ID, title: 'Fake upstream entry',
     source: { kind: 'upstream', repo: 'kherz/pulseq-cest-library', commit: COMMIT, path: PATH, sha256: createHash('sha256').update(YAML).digest('hex') },
-    references: [], appliesTo: { tissues: ['wm'] },
+    references: [], appliesTo: { tissues: ['wm'] }, exchangePools: 0,
   }))
   requests = []
   status = 200
