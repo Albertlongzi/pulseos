@@ -8,7 +8,7 @@ An MCP server (stdio) that simulates Pulseq `.seq` files with [MRzero-Core](http
 
 | Tool | Result |
 |---|---|
-| `engine_info` | Protocol, engine, versions (server, MRzero-Core, torch), device, GPU name, license |
+| `engine_info` | Protocol, engine, versions (server, MRzero-Core, torch), device, GPU name, license. `engineVersion` names MRzero-Core and this server (for example `1.6.0+mrzero-mcp.0.2.0`), because it is part of the result cache key. |
 | `list_phantoms` | `brainweb-3d` and `brainweb-axial` (once prepared) and `tubes`, with content hashes |
 | `simulate(seqText, seqHash, phantom, resultKey, settings?, params?)` | Writes `image.c64`, `kspace.c64`, `signal.c64` (interleaved complex64) and `meta.json` to `<out>/<resultKey>/`; returns metadata, stats and timing |
 
@@ -24,6 +24,11 @@ An MCP server (stdio) that simulates Pulseq `.seq` files with [MRzero-Core](http
 | `noise` | 0 | Complex Gaussian noise, as a fraction of the peak signal |
 | `b0` | true | Use the phantom's B0 map |
 | `b1` | true | Use the phantom's B1 map |
+| `slice` | the middle of the brain | Slice position in mm from the phantom centre along the slice normal. The middle of the brain is the midpoint, along the normal, of the planes that hold a voxel with gm + wm fraction of at least 0.5 (the phantom centre when the phantom has no gm and wm maps). Outside the phantom is an input error that names the valid range. |
+| `orientation` | `axial` | `axial`, `coronal` or `sagittal`. Phantom arrays are indexed `[x, y, z]`; the normal is z, y or x, and the in-plane axes (u, v) are (x, y), (x, z) or (y, z). |
+| `fov` | the whole phantom | Side in mm of the centred square in-plane region that is simulated. Each axis is cropped to the phantom's extent, never padded, and an even number of voxels is kept so the crop stays centred. Must be greater than 0. |
+
+`slice`, `orientation` and `fov` apply to 3D phantoms (`brainweb-3d`). The reply and `meta.json` then carry `slice: {orientation, position, thickness, fov}`: the position is the centre of the slab actually cut (mm from the phantom centre along the normal), the thickness is the voxel size along it, and `fov` is the in-plane extent (u, v) in mm. B0, B1 and the tissue maps are cut from the same voxels. A coronal or sagittal slice of `brainweb-3d` is not square (216 x 180 mm for coronal); the simulation grid follows the slab's own extents. A slice without tissue is an input error. `tubes` and `brainweb-axial` are already one slice: they ignore these three settings and return no `slice`.
 
 **Parameters (`params`).** Optional. Without it the phantom's own maps are used, so the server works standalone. With it, the tissue values come from pulseq-cest YAML (see `profiles/sim-library/README.md`):
 
@@ -72,7 +77,7 @@ Phantoms:
 
 - **`tubes`**: six vials with distinct T1/T2 (fat-, WM-, GM- and CSF-like, long T2, short T2), 200 mm FOV, generated in code.
 - **`brainweb-axial`**: one 1 mm axial slice of BrainWeb subject 04 through the lateral ventricles. It uses the 3 T tissue values from MRzero's BrainWeb table and synthetic B0/B1 maps. `mrzero-mcp prepare-phantoms --phantoms <dir>` downloads it once (needs network). The Docker image bakes it into `/opt/phantoms` at build time, because the container runs without network. BrainWeb: https://brainweb.bic.mni.mcgill.ca/
-- **`brainweb-3d`** (the host's default phantom): the whole head of the same subject at 2 mm isotropic, 108 x 108 x 90 voxels, with 3D synthetic B0/B1 maps; prepared together with `brainweb-axial`. A 2D sequence is simulated on one 2 mm axial slice of it: setting `slice` (mm from the head centre, default +19.5 mm, the slice of `brainweb-axial`). 3D sequences are still rejected, as on every phantom.
+- **`brainweb-3d`** (the host's default phantom): the whole head of the same subject at 2 mm isotropic, 108 x 108 x 90 voxels, with 3D synthetic B0/B1 maps; prepared together with `brainweb-axial`. A 2D sequence is simulated on one 2 mm slice of it, chosen with the settings `slice`, `orientation` and `fov`; by default the axial slice in the middle of the brain. 3D sequences are still rejected, as on every phantom.
 
 ## Run
 
@@ -116,4 +121,4 @@ These are measured from the hardened container and reported by the engine; wall 
 uv run --project sims/mrzero-mcp pytest sims/mrzero-mcp/tests       # or: pnpm run test:sim
 ```
 
-The tests use the `tubes` phantom on the CPU. The BrainWeb parameter test skips unless the slice is prepared (`MRZERO_PHANTOMS=<dir>` or the default cache). `tests/test_server.py` drives the server over real MCP stdio: the tool list, a simulation with progress, input errors, and cancelling mid-run with the server still answering afterwards.
+The tests use the `tubes` phantom on the CPU. The BrainWeb parameter test skips unless the slice is prepared (`MRZERO_PHANTOMS=<dir>` or the default cache). `tests/test_slice.py` cuts a small synthetic head in all three orientations (cut consistency of B0, B1 and tissue maps, non-square grids, bad settings). `tests/test_server.py` drives the server over real MCP stdio: the tool list, a simulation with progress, input errors, and cancelling mid-run with the server still answering afterwards.
