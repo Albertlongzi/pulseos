@@ -80,6 +80,18 @@ The viewer is a right-sidebar page type, `pulseos-sequence`.
 - **Theme:** the viewer follows DSH's active theme. It reads the color scheme from DSH's theme service (`ctx.theme`, `@deepseek-ai/dsh-client-ui-theme`) and repaints in place on `theme/change`, so switching Appearance in DSH settings, or the OS scheme while DSH follows the system, re-themes the waveforms, overview and panels without a reload. A registered DSH theme uses the light or dark palette its `colorScheme` builds on. There is no separate viewer switch.
 - **Live update:** a new revision re-renders in place, keeping zoom and selection; it reopens the viewer unless the user closed it for that session. A selection that no longer resolves is cleared with a toast. Changed events flash amber for 1.5 s.
 
+### k-space trajectory tab
+
+A second right-sidebar page type, `pulseos-trajectory` ("k-space"), plots the readouts of the revision the viewer shows in k-space (`computeTrajectory` from `@pulseos/seq-protocol`).
+
+- **Opening:** a left click on an ADC event in the waveform viewer opens the tab with that readout instance highlighted; the inspector's "k-space trajectory" action does the same for a selected ADC event, block or role (role-level IDs highlight every instance). The tab opens in a new pane beside the viewer when the sidebar can split, and an open tab is revealed where it is. It is also in the sidebar guide as "k-space trajectory".
+- **Highlight:** the focused readouts are drawn in the accent colour with their samples and a ring at the first sample; every other readout is greyed out. Without a focus all readouts are drawn alike. ‹ › (or `[` `]`) step to the previous or next readout; clicking a trajectory in the plot focuses it; "Show in sequence" selects and frames it in the viewer.
+- **2D and 3D:** a trajectory whose kz extent exceeds 1% of the in-plane extent opens in 3D, otherwise in 2D; the 2D / 3D switch changes it.
+  - 2D plots kx against ky with a grid in 1/m. Drag pans, the wheel zooms around the pointer.
+  - 3D is an orthographic view with the kx, ky and kz axes and the covered k-space box. Drag rotates, Shift-drag (or a right-button drag) pans, the wheel zooms.
+  - Keys: `+`/`−` zoom, arrows pan (2D) or rotate (3D; Shift pans), `0` or double-click resets the view, `Esc` clears the focus.
+- **Play mode:** ▶ (or space) animates how the trajectory is traversed: the readouts in scope are revealed sample by sample in acquisition order, with a marker on the current sample and its sample number and time within the readout. The scope is the selected readout(s) or all readouts; the speed is 0.25× to 16×, where 1× plays an average readout in 2 s. The slider scrubs.
+
 ### References in chat
 
 - **Composer:** "Reference in chat" (or `R`) inserts a chip for `[[<id>|r<rev>]]`. Typing `@` offers a "Sequence" group of elements to insert the same way. The model receives the token text, and `@pulseos/seq-refs` adds the element's description.
@@ -123,4 +135,5 @@ Not yet built:
 - **Property source tags** (param, derived, code) in the inspector.
 - **Resizable inspector and per-track scale toggle** — fixed height and a shared gradient scale only.
 - **Envelope decimation** — events narrower than 2 px are drawn as peak bars, not min/max envelopes; large sequences have not been profiled for 60 fps.
+- **k-space trajectory** — the tab plots ADC samples only, not the path between readouts (prephasers, rewinders); the 3D view is orthographic without depth cues; readouts cannot be referenced in chat from the tab. See `@pulseos/seq-protocol` for the approximations of the trajectory itself.
 - **Theme tokens** — the viewer follows DSH's light/dark scheme but keeps its own palette per scheme; DSH token overrides (`--dsw-*`) from a custom theme do not recolor the waveforms.

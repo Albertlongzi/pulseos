@@ -17,6 +17,8 @@ export interface ViewerActions {
   reference(id: string, rev: number | null): boolean
   /** Insert text into this session's composer. */
   quote(text: string): boolean
+  /** Open the k-space trajectory tab highlighting a readout (an ADC instance, its role-level ID or its block). */
+  openTrajectory(id: string): void
   /** Send a message to this session's model as the user (queued behind a running turn). Resolves false on failure. */
   send(text: string): Promise<boolean>
 }
@@ -490,8 +492,15 @@ function Workspace({ snap, store, actions, palette, model, view, shown, readOnly
     setBand(null)
     if (d.moved) return
     const rect = canvas.current!.getBoundingClientRect()
-    const hit = hitTest(drawInput, event.clientX - rect.left, event.clientY - rect.top, event.shiftKey || event.altKey)
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+    const hit = hitTest(drawInput, x, y, event.shiftKey || event.altKey)
     store.select(hit?.id ?? null)
+    // A left click on an ADC event also shows that readout's k-space trajectory.
+    if (event.button === 0 && hit?.row === 'adc' && hit.id !== null) {
+      const readout = hitTest(drawInput, x, y, true)
+      if (readout?.id) actions.openTrajectory(readout.id)
+    }
   }
   const onDoubleClick = (event: React.MouseEvent) => {
     const rect = canvas.current!.getBoundingClientRect()
@@ -674,6 +683,24 @@ function varying(events: SequenceEvent[]): [string, ReactNode][] {
   return rows
 }
 
+/**
+ * The ID to show in the trajectory tab for a selection that holds readouts: an ADC event (instance or
+ * role-level) as is, a block or role by its ADC.
+ * @param model - shown model.
+ * @param id - selected element ID.
+ * @returns the readout focus ID, or null when the selection samples no k-space.
+ */
+export function readoutOf(model: SequenceModel, id: string): string | null {
+  const found = resolve(model, id)
+  if (found.status !== 'ok') return null
+  switch (found.kind) {
+    case 'event': return found.element.kind === 'adc' ? id : null
+    case 'role-event': return found.element.channel === 'adc' ? id : null
+    case 'block': case 'role': return model.events.some(e => e.role === found.element.role && e.channel === 'adc') ? id : null
+    default: return null
+  }
+}
+
 function Inspector({ snap, store, actions, model, shown, view, readOnly }: { snap: ViewerSnapshot; store: ViewerStore; actions: ViewerActions; model: SequenceModel; shown: RevisionRecord | null; view: Viewport; readOnly: boolean }) {
   const id = snap.selection!
   const [tab, setTab] = useState<'properties' | 'changes' | 'timing'>('properties')
@@ -711,6 +738,7 @@ function Inspector({ snap, store, actions, model, shown, view, readOnly }: { sna
         <span className={styles.spacer} />
         <button type="button" className={styles.plain} onClick={() => { store.frame(id) }}>Zoom to</button>
         <button type="button" className={styles.plain} onClick={() => { store.select(id.replace(/@.*$/, '')) }}>All instances</button>
+        {readoutOf(model, id) !== null && <button type="button" className={styles.plain} onClick={() => { actions.openTrajectory(readoutOf(model, id)!) }}>k-space trajectory</button>}
         {!readOnly && <button type="button" className={styles.primary} onClick={() => { actions.reference(id, snap.pinnedRev) }}>Reference in chat <kbd>R</kbd></button>}
         <button type="button" className={styles.plain} aria-label="Close inspector" onClick={() => { store.select(null) }}>✕</button>
       </div>

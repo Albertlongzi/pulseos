@@ -25,7 +25,7 @@ packages/<group>/    PulseOS DSH plugins (pnpm workspace)
   seq/service          ctx.pulseSeq: confined builds, session revisions, model store
   seq/tools            seq_* model tools (status, build, set params, edit recipe, diff, ...)
   seq/refs             [[element id]] references in user messages -> logged model context
-  seq/viewer           Web client: right-sidebar waveform viewer, inspector, reference chips
+  seq/viewer           Web client: right-sidebar waveform viewer, inspector, k-space trajectory tab, reference chips
   app/brand            Web client: PulseOS mark, wordmark and hero banner in DSH's brand slots
   sim/protocol         pulseos.sim/1 MCP tool contract, simulation records, [[sim:...]] tokens
   sim/library          parameter-set loader and resolver (pulseq-cest YAML library)
