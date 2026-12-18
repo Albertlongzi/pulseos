@@ -105,3 +105,19 @@ Minimum: Z = 0.0485 at 0 ppm.
 APT point (3.5 ppm): Z = 0.827, MTRasym = 7.28%.
 NOE point (-3.5 ppm): Z = 0.9.
 Largest |MTRasym|: 7.28% at 3.5 ppm. MTRasym(ppm) = Z(-ppm) - Z(+ppm).
+
+## sim_run
+Simulation [[sim:r2/brain-cest]]: r2 (gre2d) on phantom brain-cest with fake 1, cpu, 17 ms.
+Parameters: set brainweb-3t; csf brainweb-3t-csf; gm brainweb-3t-gm; wm brainweb-3t-wm. From pulseos, MRzero-Core 1.6.0, MRzeroCore/phantom/brainweb/brainweb_data.json: pr….
+Slice: coronal · -25 mm · FOV 100 × 80 mm, 16.7 mm thick (position from the phantom centre along the slice normal).
+Z-spectrum (mean over gm and wm; the panel shows each voxel's own spectrum on hover): 17 offsets from -4 to 4 ppm at 3 T, no M0 scan (Z relative to the equilibrium water magnetisation); pools: water, amide.
+Minimum: Z = 0.0488 at 0 ppm.
+APT point (3.5 ppm): Z = 0.841, MTRasym = 5.88%.
+NOE point (-3.5 ppm): Z = 0.9.
+Largest |MTRasym|: 5.88% at 3.5 ppm. MTRasym(ppm) = Z(-ppm) - Z(+ppm).
+
+## sim_run (error)
+Error: invalid arguments: "orientation" must be one of ["axial","coronal","sagittal"]
+
+## sim_run (error)
+Error: Simulation failed (input): the fake engine rejected r2 (gre2d): slice 95 mm is outside the phantom (+/- 40 mm along the axial normal)

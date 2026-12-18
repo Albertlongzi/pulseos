@@ -307,12 +307,40 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await panel().getByRole('tab', { name: 'Z-spectrum' }).click()
   }, 90_000)
 
-  it('maps a 3D spectral run slice by slice and plots the Z-spectrum of the voxel under the pointer', async () => {
+  it('shows the slice controls for a 3D phantom only', async () => {
+    const orientation = () => panel().getByRole('combobox', { name: 'Slice orientation' })
+    await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('tubes')
+    expect(await orientation().count()).toBe(0)
+    await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('voxel')
+    expect(await orientation().count()).toBe(0)
     await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('brain-cest')
+    expect(await orientation().inputValue()).toBe('axial')
+    const position = panel().getByRole('spinbutton', { name: 'Slice position (mm)' })
+    const fov = panel().getByRole('spinbutton', { name: 'Slice FOV (mm)' })
+    // Empty reads as the engine's default; the position ranges over half the phantom's extent along the normal (80 mm axial, 200 mm coronal).
+    expect([await position.getAttribute('placeholder'), await fov.getAttribute('placeholder')]).toEqual(['mid-brain', 'full'])
+    expect([await position.getAttribute('min'), await position.getAttribute('max')]).toEqual(['-40', '40'])
+    await orientation().selectOption('coronal')
+    expect([await position.getAttribute('min'), await position.getAttribute('max')]).toEqual(['-100', '100'])
+    await position.fill('-30')
+    await fov.fill('100')
+    // Changing the phantom resets the picks.
+    await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('tubes')
+    await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('brain-cest')
+    expect([await orientation().inputValue(), await position.inputValue(), await fov.inputValue()]).toEqual(['axial', '', ''])
+    await shot('12a-slice-controls')
+  }, 60_000)
+
+  it('simulates one axial slice of a 3D phantom by default and states it, with no slice slider', async () => {
+    const sent = page.waitForRequest(request => request.url().includes('/api/pulseos.sim.run'))
     await panel().getByRole('button', { name: /Simulate/ }).first().click()
+    const query = new URL((await sent).url()).searchParams
+    expect(['slice', 'orientation', 'fov'].filter(key => query.has(key))).toEqual([])
     const map = panel().locator('canvas[aria-label^="Simulated Z map"]')
     await expect.poll(() => map.getAttribute('data-loaded'), { timeout: 30_000 }).toBe('true')
-    expect(await map.getAttribute('aria-label')).toBe('Simulated Z map at 3.5 ppm, slice 1, r2, brain-cest')
+    expect(await map.getAttribute('aria-label')).toBe('Simulated Z map at 3.5 ppm, axial slice, r2, brain-cest')
+    expect(await panel().locator('[data-pulseos-sim-slice]').textContent()).toBe('axial · +10 mm · FOV 200 × 200 mm')
+    expect(await panel().getByRole('slider', { name: 'Slice' }).count()).toBe(0)
     const plot = panel().locator('canvas[aria-label^="Simulated Z-spectrum"]')
     expect(await plot.getAttribute('aria-label')).toBe('Simulated Z-spectrum, r2, brain-cest')
     // The fake brain is wm in the middle, gm around it, csf outside.
@@ -325,8 +353,50 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     expect(await panel().locator('[data-pulseos-sim-voxel]').textContent()).toContain('csf 100%')
     await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40)
     await expect.poll(() => plot.getAttribute('aria-label')).toBe('Simulated Z-spectrum, r2, brain-cest')
-    await panel().getByRole('slider', { name: 'Slice' }).fill('3')
-    await expect.poll(() => map.getAttribute('aria-label')).toBe('Simulated Z map at 3.5 ppm, slice 4, r2, brain-cest')
+  }, 90_000)
+
+  it('simulates the coronal slice that was picked, drawn at its aspect ratio with the right voxel under the pointer', async () => {
+    await panel().getByRole('combobox', { name: 'Slice orientation' }).selectOption('coronal')
+    await panel().getByRole('spinbutton', { name: 'Slice position (mm)' }).fill('-30')
+    await panel().getByRole('spinbutton', { name: 'Slice FOV (mm)' }).fill('100')
+    const sent = page.waitForRequest(request => request.url().includes('/api/pulseos.sim.run'))
+    await panel().getByRole('button', { name: /Simulate/ }).first().click()
+    const query = Object.fromEntries(new URL((await sent).url()).searchParams)
+    expect(query).toMatchObject({ phantom: 'brain-cest', orientation: 'coronal', slice: '-30', fov: '100' })
+    const map = panel().locator('canvas[aria-label^="Simulated Z map"]')
+    await expect.poll(() => panel().locator('[data-pulseos-sim-slice]').textContent(), { timeout: 30_000 }).toBe('coronal · -25 mm · FOV 100 × 80 mm')
+    await expect.poll(() => map.getAttribute('data-loaded'), { timeout: 30_000 }).toBe('true')
+    expect(await map.getAttribute('aria-label')).toBe('Simulated Z map at 3.5 ppm, coronal slice, r2, brain-cest')
+    expect(await panel().getByRole('slider', { name: 'Slice' }).count()).toBe(0)
+    const box = (await map.boundingBox())!
+    expect(box.width / box.height).toBeCloseTo(100 / 80, 1)
+    // The slice is 6 x 4 voxels (u = x, v = z); the top-left voxel is u 0, v 3, and the pointer's row counts up from the bottom.
+    const plot = panel().locator('canvas[aria-label^="Simulated Z-spectrum"]')
+    await page.mouse.move(box.x + 2, box.y + 2)
+    await expect.poll(() => plot.getAttribute('aria-label'), { timeout: 10_000 }).toBe('Simulated Z-spectrum, r2, brain-cest, voxel 0,3,0 · wm 100%')
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height - 2)
+    await expect.poll(() => plot.getAttribute('aria-label'), { timeout: 10_000 }).toMatch(/voxel 5,0,0 · /)
+    await shot('12b-coronal')
+  }, 90_000)
+
+  it('retries a failed slice request with the settings it had', async () => {
+    await panel().getByRole('combobox', { name: 'Slice orientation' }).selectOption('axial')
+    await panel().getByRole('spinbutton', { name: 'Slice position (mm)' }).fill('95')
+    const first = page.waitForRequest(request => request.url().includes('/api/pulseos.sim.run'))
+    await panel().getByRole('button', { name: /Simulate/ }).first().click()
+    const sentFirst = new URL((await first).url()).searchParams
+    const failed = panel().locator('[data-pulseos-sim-failed]')
+    await failed.waitFor({ timeout: 30_000 })
+    expect(await failed.textContent()).toContain('outside the phantom')
+    // The picks change before the retry; the retry still sends the failed request's own settings.
+    await panel().getByRole('spinbutton', { name: 'Slice position (mm)' }).fill('10')
+    const second = page.waitForRequest(request => request.url().includes('/api/pulseos.sim.run'))
+    await failed.getByRole('button', { name: 'Retry' }).click()
+    const sentSecond = new URL((await second).url()).searchParams
+    expect(sentFirst.get('slice')).toBe('95')
+    expect(sentSecond.get('slice')).toBe('95')
+    expect(sentSecond.get('orientation')).toBe(sentFirst.get('orientation'))
+    await failed.waitFor({ timeout: 30_000 })
     await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('tubes')
   }, 90_000)
 
