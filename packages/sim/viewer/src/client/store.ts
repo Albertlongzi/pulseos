@@ -1,7 +1,7 @@
 /** Per-session state of the Simulation page, shared by the page and the `[[sim:...]]` chips. */
 import type { ParamSetInfo } from '@pulseos/sim-library'
 import type { SequenceModel, ShownSequenceChannel } from '@pulseos/seq-protocol'
-import { decodePart, type EngineState, type SimPart, type SimRunRecord } from '@pulseos/sim-protocol'
+import { decodePart, type EngineState, type PhantomInfo, type SimPart, type SimRunRecord, type SimSettings, type SliceOrientation } from '@pulseos/sim-protocol'
 import { SIM_CANCEL_PATH, SIM_CONNECT_PATH, SIM_RESULT_PATH, SIM_RUN_PATH, SIM_STATE_PATH, SHAPE_HEADER, type SimPanelState } from '../routes.ts'
 
 /** The sequence viewer's model route (`@pulseos/seq-viewer`); used to name ADC events. */
@@ -26,8 +26,8 @@ export interface SimSnapshot {
   readonly phase: boolean
   /** Revision the Sequence viewer shows; null until it has shown something. */
   readonly viewerRev: number | null
-  /** Picker values; null means the viewer's revision (else the latest) / the configured default. */
-  readonly pick: { rev: number | null; phantom: string | null; engine: string | null; params: string | null }
+  /** Picker values; null means the viewer's revision (else the latest) / the configured default / the engine's default slice. */
+  readonly pick: { rev: number | null; phantom: string | null; engine: string | null; params: string | null; slice: number | null; orientation: SliceOrientation | null; fov: number | null }
   /** List the MT/CEST parameter sets an engine that simulates the water pool only would otherwise hide. */
   readonly showExchangeSets: boolean
   readonly toast: string | null
@@ -35,10 +35,41 @@ export interface SimSnapshot {
   readonly loaded: number
 }
 
+/** The slice picks left at the engine's defaults. */
+export const NO_SLICE = { slice: null, orientation: null, fov: null } as const
+
 const INITIAL: SimSnapshot = {
   status: 'loading', error: null, state: null, pinnedRun: null, view: 'image', phase: false,
-  viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null }, showExchangeSets: false, toast: null, loaded: 0,
+  viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null, ...NO_SLICE }, showExchangeSets: false, toast: null, loaded: 0,
 }
+
+/**
+ * The slice picks that re-run a recorded request with the settings it had.
+ * @param settings - settings of a run or failure record.
+ * @returns the three picks, null where the record had none.
+ */
+export function slicePicks(settings: SimSettings): Pick<SimSnapshot['pick'], 'slice' | 'orientation' | 'fov'> {
+  return { slice: settings.slice ?? null, orientation: settings.orientation ?? null, fov: settings.fov ?? null }
+}
+
+/**
+ * A phantom as its engine lists it.
+ * @param state - panel state.
+ * @param engine - engine ID.
+ * @param phantom - phantom ID.
+ * @returns the phantom, or undefined while the engine has not listed its phantoms.
+ */
+export function phantomInfo(state: SimPanelState, engine: string, phantom: string): PhantomInfo | undefined {
+  return state.engines.find(e => e.id === engine)?.phantoms?.find(p => p.id === phantom)
+}
+
+/**
+ * Whether a phantom has more than one slice, so that a slice can be picked; false when unknown.
+ * @param info - the phantom as listed.
+ * @returns true for a 3D phantom.
+ */
+export const isVolume = (info: PhantomInfo | undefined): info is PhantomInfo => info !== undefined && info.dims[2] > 1
+
 
 function api(path: string, params: Record<string, string | number>): string {
   const url = new URL(path.slice(1), document.baseURI)
@@ -327,6 +358,9 @@ export class SimStore {
     if (pick.phantom !== null) params.phantom = pick.phantom
     if (pick.engine !== null) params.engine = pick.engine
     if (pick.params !== null) params.params = pick.params
+    if (pick.slice !== null) params.slice = pick.slice
+    if (pick.orientation !== null) params.orientation = pick.orientation
+    if (pick.fov !== null) params.fov = pick.fov
     try {
       const response = await fetch(api(SIM_RUN_PATH, params), { method: 'POST', credentials: 'same-origin' })
       if (!response.ok) throw await failure(response)

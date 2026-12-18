@@ -19,7 +19,8 @@ import numpy as np
 import torch
 
 from .params import ParamsError, apply_params, resolve_params
-from .phantoms import PhantomMaps, axial_slice
+from .phantoms import PhantomMaps, cut_phantom
+from .slab import SETTINGS_KEYS, SliceError, SlicePrescription
 
 MAX_RESOLUTION = 256
 
@@ -44,16 +45,20 @@ class Settings:
     noise: float = 0.0
     b0: bool = True
     b1: bool = True
-    #: Axial slice of a 3D phantom, in mm from its centre; None uses the phantom's default slice.
-    slice_mm: float | None = None
+    #: Slice of a 3D phantom: orientation, position (mm from its centre) and in-plane FOV; defaults to the middle of the brain, axial.
+    slab: SlicePrescription = SlicePrescription()
 
     @classmethod
     def parse(cls, raw: dict | None) -> "Settings":
         raw = raw or {}
-        known = {"resolution", "maxStates", "minStateMag", "minEmitted", "minLatent", "noise", "b0", "b1", "slice"}
+        known = {"resolution", "maxStates", "minStateMag", "minEmitted", "minLatent", "noise", "b0", "b1", *SETTINGS_KEYS}
         unknown = set(raw) - known
         if unknown:
             raise SimulationError(f"unknown settings: {', '.join(sorted(unknown))}")
+        try:
+            slab = SlicePrescription.parse(raw)
+        except SliceError as error:
+            raise SimulationError(str(error)) from error
         s = cls(
             resolution=raw.get("resolution"),
             max_states=int(raw.get("maxStates", 200)),
@@ -63,7 +68,7 @@ class Settings:
             noise=float(raw.get("noise", 0.0)),
             b0=bool(raw.get("b0", True)),
             b1=bool(raw.get("b1", True)),
-            slice_mm=None if raw.get("slice") is None else float(raw["slice"]),
+            slab=slab,
         )
         if s.resolution is not None and not (8 <= int(s.resolution) <= MAX_RESOLUTION):
             raise SimulationError(f"resolution must be between 8 and {MAX_RESOLUTION}")
@@ -82,6 +87,8 @@ class Result:
     grid: dict
     warnings: list[str] = field(default_factory=list)
     params: dict | None = None
+    #: The slice cut out of a 3D phantom (see :func:`slab.cut_slab`); None for a phantom that already is one slice.
+    slice: dict | None = None
 
 
 @contextmanager
@@ -191,9 +198,12 @@ def simulate(seq_text: str, phantom: PhantomMaps, settings: Settings, device: st
 
     warnings: list[str] = []
     try:
-        phantom = axial_slice(phantom, None if settings.slice_mm is None else settings.slice_mm * 1e-3)
-    except ValueError as error:
+        phantom, applied_slice = cut_phantom(phantom, settings.slab)
+    except SliceError as error:
         raise SimulationError(str(error)) from error
+    if not float(phantom.PD.max()) > 0:
+        raise SimulationError("the slice holds no tissue (the proton density is 0 everywhere in it); choose another slice or a larger fov"
+                              if applied_slice else "the phantom holds no tissue (the proton density is 0 everywhere)")
     applied = None
     if params is not None:
         try:
@@ -231,10 +241,11 @@ def simulate(seq_text: str, phantom: PhantomMaps, settings: Settings, device: st
 
     t = time.perf_counter()
     res = settings.resolution or min(max(nx, ny), MAX_RESOLUTION)
-    n = phantom.PD.shape[0]
+    # Voxel size in mm per axis (the in-plane grid is not square for a coronal or sagittal slice); the origin is the first voxel's centre.
+    size = [phantom.fov[i] / phantom.PD.shape[i] * 1000 for i in range(3)]
     affine = torch.tensor([
-        [phantom.fov[0] / n * 1000, 0, 0, -phantom.fov[0] * 500 + phantom.fov[0] / n * 500],
-        [0, phantom.fov[1] / phantom.PD.shape[1] * 1000, 0, -phantom.fov[1] * 500 + phantom.fov[1] / phantom.PD.shape[1] * 500],
+        [size[0], 0, 0, -phantom.fov[0] * 500 + size[0] / 2],
+        [0, size[1], 0, -phantom.fov[1] * 500 + size[1] / 2],
         [0, 0, phantom.fov[2] * 1000, 0],
     ], dtype=torch.float32)
     B0 = phantom.B0 if settings.b0 else np.zeros_like(phantom.B0)
@@ -297,7 +308,7 @@ def simulate(seq_text: str, phantom: PhantomMaps, settings: Settings, device: st
     arrays = {"signal": sig, "kspace": kgrid.astype(np.complex64), "image": image.astype(np.complex64)}
     return Result(arrays=arrays, stats=stats, timing=timing,
                   grid={"nx": nx, "ny": ny, "fov": grid["fov"], "cartesian": grid["cartesian"], "samplesPerAdc": samples, "adcCount": len(sig)},
-                  warnings=warnings, params=None if applied is None else applied.reply())
+                  warnings=warnings, params=None if applied is None else applied.reply(), slice=applied_slice)
 
 
 def write_result(root: Path, key: str, result: Result, meta: dict) -> dict:

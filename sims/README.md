@@ -4,8 +4,8 @@ Each directory is a standalone **MCP server** that implements the `pulseos.sim/1
 
 | Engine | Directory | License | Status |
 |---|---|---|---|
-| MRzero (PDG, PyTorch) | `mrzero-mcp/` | **AGPL-3.0-only** (its own `LICENSE`) | Docker image or local uv environment (set up on first use); takes `params` (pulseq-cest YAML, water pool only; MT and CEST pools are ignored and counted as `ignoredPools`, and the panel hides sets that have them) |
-| BMCTool (Bloch–McConnell: CEST, MT) | `bmc-mcp/` | MIT | Docker image; local uv environment; CPU only; takes `params` (pulseq-cest YAML, all pools) |
+| MRzero (PDG, PyTorch) | `mrzero-mcp/` | **AGPL-3.0-only** (its own `LICENSE`) | Docker image or local uv environment (set up on first use); takes `params` (pulseq-cest YAML, water pool only; MT and CEST pools are ignored and counted as `ignoredPools`, and the panel hides sets that have them); 2D sequences run on one slice of a 3D phantom |
+| BMCTool (Bloch–McConnell: CEST, MT) | `bmc-mcp/` | MIT | Docker image; local uv environment; CPU only; takes `params` (pulseq-cest YAML, all pools); 2D sequences run on one slice of the brain phantom |
 | KomaMRI.jl | `koma-mcp/` | MIT | planned (POS-15) |
 
 The MRzero server is AGPL because it imports MRzero-Core. Keeping it in its own directory, process and image is what lets the rest of PulseOS stay unaffected. If a hosted or distributed PulseOS ships this image, publish this directory's source with it.
@@ -41,6 +41,8 @@ The `bmc` engine simulates pulseq-cest sequences and returns a Z-spectrum. It ta
 ```sh
 docker build -t pulseos/bmc-mcp:dev sims/bmc-mcp           # ~525 MB, CPU only
 ```
+
+Both engines simulate a 2D sequence on one slice of a 3D phantom and a 3D sequence (bmc only) on the whole volume. The `slice` (mm from the phantom centre), `orientation` (`axial`, `coronal`, `sagittal`) and `fov` (mm, centred square in-plane region) settings choose the slice; the default is the axial slice in the middle of the brain, and the reply's `slice` says what was cut. See each engine's README.
 
 The service checks the host each time it starts an engine: Docker runs and has the image (`docker image inspect`), and `nvidia-smi` works. Build the image later and the next engine start uses it. Without the image, or without Docker, it uses the local uv environment.
 

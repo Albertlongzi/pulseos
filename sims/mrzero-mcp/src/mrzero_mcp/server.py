@@ -74,7 +74,10 @@ def build_server(out: Path, phantom_dir: Path, device: str):
             "engine": "mrzero",
             "title": "MRzero (phase distribution graph)",
             "version": version("mrzero-mcp"),
-            "engineVersion": version("MRzeroCore"),
+            # Part of the result cache key, so it names this server too: a change here to the defaults
+            # (such as the slice a 2D sequence is simulated on) must not be answered from older stored results.
+            "engineVersion": f"{version('MRzeroCore')}+mrzero-mcp.{version('mrzero-mcp')}",
+            "mrzeroCoreVersion": version("MRzeroCore"),
             "torchVersion": torch.__version__,
             "device": device,
             "gpu": gpu_name,
@@ -90,7 +93,8 @@ def build_server(out: Path, phantom_dir: Path, device: str):
     def list_phantoms() -> dict[str, Any]:
         return {"phantoms": [p.info() for p in library.all()]}
 
-    @mcp.tool(name="simulate", description="Simulate a Pulseq .seq file on a phantom. Arrays are written to the result directory under resultKey; the reply carries metadata only.")
+    @mcp.tool(name="simulate", description="Simulate a 2D Pulseq .seq file on a phantom. A 3D phantom is cut to one slice first (settings slice, orientation, fov; "
+              "default the axial slice in the middle of the brain). Arrays are written to the result directory under resultKey; the reply carries metadata only.")
     async def simulate_tool(seqText: str, seqHash: str, phantom: str, resultKey: str, ctx: Context,
                             settings: dict[str, Any] | None = None,
                             params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -125,7 +129,8 @@ def build_server(out: Path, phantom_dir: Path, device: str):
                 meta = {"protocol": PROTOCOL, "engine": info(), "phantom": maps.info(), "seqHash": seqHash,
                         "settings": settings or {}, "stats": result.stats, "timing": result.timing,
                         "grid": result.grid, "warnings": result.warnings,
-                        **({"params": result.params} if result.params else {})}
+                        **({"params": result.params} if result.params else {}),
+                        **({"slice": result.slice} if result.slice else {})}
                 parts = write_result(out, resultKey, result, meta)
                 if device.startswith("cuda"):
                     torch.cuda.empty_cache()
@@ -145,7 +150,7 @@ def build_server(out: Path, phantom_dir: Path, device: str):
             raise ToolError(f"engine error: {type(error).__name__}: {error}") from error
         return {"resultKey": resultKey, "parts": parts, "stats": result.stats, "timing": result.timing,
                 "grid": result.grid, "warnings": result.warnings, "device": device, "phantomHash": maps.content_hash(),
-                **({"params": result.params} if result.params else {})}
+                **({"params": result.params} if result.params else {}), **({"slice": result.slice} if result.slice else {})}
 
     return mcp
 

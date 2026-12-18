@@ -10,10 +10,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { boundContextSummary, createUserMessage, HarnessError, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { defineTool, ToolContextUnavailableError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, ToolContextUnavailableError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@pulseos/seq-service'
-import { findSimReferences, type AppliedParams } from '@pulseos/sim-protocol'
+import { findSimReferences, parseSliceSettings, SLICE_ORIENTATION_IDS, type AppliedParams } from '@pulseos/sim-protocol'
 import { SimRequestError, type PulseSimService } from '@pulseos/sim-service'
 import { describeOrigin, findRun, previousRun, summarize } from './format.ts'
 
@@ -84,9 +84,9 @@ export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'sim_run',
     description: 'Simulate the pulse sequence on a digital phantom (MR physics simulation of the revision\'s built .seq file, whatever the sequence) and get the image contrast: mean signal per tissue, contrast ratios and the change from the previous simulation. '
-      + 'Phantoms: brainweb-3d (the default: a whole BrainWeb head at 2 mm; a 2D sequence is simulated on one axial slice, chosen with slice), brainweb-axial (one 1 mm brain slice) and tubes (six vials with distinct T1/T2); the brains have tissues gm, wm, csf, vessels and fat. Tissue parameters come from a parameter set (params); the result names the set and the T1, T2 and PD it used. '
+      + 'Phantoms: brainweb-3d (the default: a whole BrainWeb head at 2 mm; a 2D sequence is simulated on one slice, by default the axial slice through the middle of the brain, or the one chosen with slice, orientation and fov), brainweb-axial (one 1 mm brain slice) and tubes (six vials with distinct T1/T2); the brains have tissues gm, wm, csf, vessels and fat. Tissue parameters come from a parameter set (params); the result names the set and the T1, T2 and PD it used. '
       + 'The result also opens in the user\'s Simulation panel. '
-      + 'For a CEST/MT preparation (a pulseq-cest sequence with offsets_ppm), use engine bmc: a Bloch-McConnell simulation that returns the Z-spectrum. On brainweb-3d (its default, parameter set brainweb-cest-3t) it simulates every tissue, reports the mean over gray and white matter, and the user can hover any voxel in the panel to see that voxel\'s Z-spectrum; phantom voxel simulates one tissue. The summary gives the minimum, the APT (+3.5 ppm) and NOE (-3.5 ppm) points, an MT point when the offsets reach 10 ppm or farther from water, and MTRasym. '
+      + 'For a CEST/MT preparation (a pulseq-cest sequence with offsets_ppm), use engine bmc: a Bloch-McConnell simulation that returns the Z-spectrum. On brainweb-3d (its default, parameter set brainweb-cest-3t) it simulates every tissue (a 2D sequence on one slice, as for mrzero), reports the mean over gray and white matter on that slice, and the user can hover any voxel in the panel to see that voxel\'s Z-spectrum; phantom voxel (one voxel, no slice settings) simulates one tissue. The summary gives the minimum, the APT (+3.5 ppm) and NOE (-3.5 ppm) points, an MT point when the offsets reach 10 ppm or farther from water, and MTRasym. '
       + `Build the sequence first (seq_build). ${CITE}`,
     parameters: {
       rev: REV,
@@ -97,13 +97,21 @@ export function apply(ctx: Context): void {
       params_name: { type: 'string', description: 'A short name for params_yaml, recorded with the run; default "inline".' },
       noise: { type: 'number', description: 'Complex Gaussian noise as a fraction of the peak signal (0-1); default 0.' },
       resolution: { type: 'integer', description: 'Simulation grid per side (8-256); default the sequence matrix.' },
-      slice: { type: 'number', description: 'Engine mrzero, phantom brainweb-3d: the axial slice a 2D sequence is simulated on, in mm from the head centre (-90 to 90); default 19.5 (through the lateral ventricles).' },
+      slice: { type: 'number', description: 'Both engines, a 2D sequence on a 3D phantom (brainweb-3d): the slice position in mm from the phantom centre along the slice normal (z axial, y coronal, x sagittal); default the middle of the brain. A 3D sequence ignores it. Not for phantom voxel.' },
+      orientation: { type: 'string', enum: [...SLICE_ORIENTATION_IDS], description: 'Slice orientation for a 2D sequence on a 3D phantom; default axial. A 3D sequence ignores it. Not for phantom voxel.' },
+      fov: { type: 'number', description: 'Side in mm of the centred square in-plane region that is simulated, for a 2D sequence on a 3D phantom; default the whole phantom, and a larger value is clamped to it. A 3D sequence ignores it. Not for phantom voxel.' },
       cause: { type: 'string', required: true, description: 'One short line saying why, e.g. "check GM/WM contrast at flip 30".' },
     },
     output: text,
     async execute(args, exec) {
       const session = sessionOf(exec, 'sim_run')
-      const settings = { ...(args.noise === undefined ? {} : { noise: args.noise }), ...(args.resolution === undefined ? {} : { resolution: args.resolution }), ...(args.slice === undefined ? {} : { slice: args.slice }) }
+      let slice
+      try {
+        slice = parseSliceSettings(args)
+      } catch (error) {
+        throw new ToolArgsError([(error as Error).message])
+      }
+      const settings = { ...(args.noise === undefined ? {} : { noise: args.noise }), ...(args.resolution === undefined ? {} : { resolution: args.resolution }), ...slice }
       let job
       try {
         job = await sim.run(session, {

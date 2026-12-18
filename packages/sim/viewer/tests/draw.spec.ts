@@ -1,7 +1,7 @@
 /** Pixel mapping and signal envelopes of the Simulation page. */
 import { describe, expect, it } from 'vitest'
-import { busiestSlice, cestMap, linePeak, mtrAsym, num, pixels, signalEnvelope, spectrumOf, spectrumTrace, voxelSpectrum, type TissueSpectra } from '../src/client/draw.ts'
-import { exchangeNote, paramChoices, phantomChoices, shownRun, targetRev, type PartArray, type SimSnapshot } from '../src/client/store.ts'
+import { busiestSlice, cestMap, fitAspect, linePeak, mtrAsym, num, pixels, signalEnvelope, spectrumOf, spectrumTrace, voxelAtPoint, voxelSpectrum, type TissueSpectra } from '../src/client/draw.ts'
+import { exchangeNote, isVolume, paramChoices, phantomChoices, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot } from '../src/client/store.ts'
 import type { SimPanelState } from '../src/routes.ts'
 
 const array = (values: [number, number][], rows: number, cols: number): PartArray => ({ rows, cols, data: new Float32Array(values.flat()) })
@@ -192,5 +192,53 @@ describe('voxels of a 3D spectral run', () => {
     expect(asym[2]).toBeCloseTo(0.1)
     expect(asym[1]).toBe(0)
     expect(Number.isNaN(asym[3]!)).toBe(true)
+  })
+})
+
+describe('a one-slice result', () => {
+  // Coronal slice of 4 x 3 voxels: maps [T=1, nz=1, ny=3, nx=4], tissue weight 1 in the voxel (x=3, y=0) only.
+  const data = new Float32Array(12)
+  data[3] = 1
+  const parts: TissueSpectra = {
+    tissues: { rows: 1, cols: 2, data: new Float32Array([0.9, 0.5]) },
+    maps: { rows: 1, cols: 1, shape: [1, 1, 3, 4], data },
+  }
+  const spectrum = spectrumOf({ rows: 3, cols: 2, data: new Float32Array([0, 1, 0, 0, 0, 0]) })
+
+  it('reads its grid from the maps shape, whatever the orientation', () => {
+    const map = cestMap(spectrum, parts, 0, 1, 'z')
+    expect([map.nx, map.ny]).toEqual([4, 3])
+    expect(map.values[3]).toBeCloseTo(0.5)
+    expect(busiestSlice(parts, [])).toBe(0)
+    expect(voxelSpectrum(spectrum, parts, [3, 0, 0])).toBeDefined()
+    expect(voxelSpectrum(spectrum, parts, [0, 0, 0])).toBeUndefined()
+  })
+
+  it('draws at the slice aspect and names the voxel under the pointer, with row 0 at the bottom', () => {
+    // 216 x 180 mm (1.2) in a 400 x 300 box is limited by the height; in a 400 x 400 box by the width.
+    expect(fitAspect({ width: 400, height: 300 }, 216 / 180)).toEqual({ width: 360, height: 300 })
+    expect(fitAspect({ width: 400, height: 400 }, 216 / 180)).toEqual({ width: 400, height: 333 })
+    expect(fitAspect({ width: 400, height: 100 }, 216 / 180)).toEqual({ width: 120, height: 100 })
+    expect(fitAspect({ width: 400, height: 300 }, 1)).toEqual({ width: 300, height: 300 })
+    expect(fitAspect({ width: -8, height: 300 }, 1)).toEqual({ width: 0, height: 0 })
+    const canvas = { width: 400, height: 300 }
+    expect(voxelAtPoint({ nx: 4, ny: 3 }, { x: 399, y: 299 }, canvas)).toEqual([3, 0])
+    expect(voxelAtPoint({ nx: 4, ny: 3 }, { x: 0, y: 0 }, canvas)).toEqual([0, 2])
+    expect(voxelAtPoint({ nx: 4, ny: 3 }, { x: 400, y: 10 }, canvas)).toBeUndefined()
+  })
+})
+
+const info = (dims: [number, number, number]) => ({ id: 'p', dims }) as Parameters<typeof isVolume>[0]
+
+describe('slice picks', () => {
+  it('re-run a record with the settings it had, and with none when it had none', () => {
+    expect(slicePicks({ slice: -3.5, orientation: 'coronal', fov: 120, noise: 0.1 })).toEqual({ slice: -3.5, orientation: 'coronal', fov: 120 })
+    expect(slicePicks({})).toEqual({ slice: null, orientation: null, fov: null })
+  })
+
+  it('are offered only for a phantom the engine lists with more than one slice', () => {
+    expect(isVolume(info([108, 108, 90]))).toBe(true)
+    expect(isVolume(info([64, 64, 1]))).toBe(false)
+    expect(isVolume(undefined)).toBe(false)
   })
 })

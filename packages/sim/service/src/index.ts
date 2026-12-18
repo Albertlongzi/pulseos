@@ -571,7 +571,7 @@ type RunIdentity = Omit<SimRunRecord, 'kind' | 'grid' | 'stats' | 'spectrum' | '
 /** The run record of an engine reply (fresh or from the cache), by result kind. */
 function runRecord(base: RunIdentity, reply: SimulateReply, cached: boolean): SimRunRecord {
   const ignoredPools = reply.params?.ignoredPools ?? 0
-  const common = { ...base, ...(ignoredPools > 0 && base.params !== undefined ? { params: { ...base.params, ignoredPools } } : {}), cached, device: reply.device, timing: reply.timing, warnings: reply.warnings }
+  const common = { ...base, ...(ignoredPools > 0 && base.params !== undefined ? { params: { ...base.params, ignoredPools } } : {}), cached, device: reply.device, timing: reply.timing, warnings: reply.warnings, ...(reply.slice === undefined ? {} : { slice: reply.slice }) }
   return reply.kind === 'spectrum' ? { ...common, kind: 'spectrum', spectrum: reply.spectrum } : { ...common, grid: reply.grid, stats: reply.stats }
 }
 
