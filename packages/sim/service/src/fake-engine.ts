@@ -183,7 +183,7 @@ function createServer(): McpServer {
       // The reported spectrum of the brain is the gm/wm mean by voxel count over the cut; the voxel is its one tissue.
       const counts = [0, 0, 0]
       for (const t of cut?.tissue ?? []) if (t >= 0) counts[t]!++
-      if (brain && counts[1]! + counts[2]! === 0) return text('the slice contains no brain tissue', true)
+      if (brain && (counts[1]! + counts[2]!) === 0) return text('the slice contains no brain tissue', true)
       const zOf = brain
         ? (ppm: number) => (counts[1]! * tissueZ(amideOf('gm'))(ppm) + counts[2]! * tissueZ(amideOf('wm'))(ppm)) / (counts[1]! + counts[2]!)
         : tissueZ(0.02 + 0.08 * hashUnit(args.params.hash))

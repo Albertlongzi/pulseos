@@ -117,7 +117,10 @@ export interface TissueSpectra {
   maps: PartArray
 }
 
-/** Grid size of the maps: `[nx, ny, nz]`. */
+/**
+ * Grid size of the maps: `[nx, ny, nz]` from the `[T, nz, ny, nx]` shape. Not tied to an
+ * orientation: a one-slice result is `[T, 1, nv, nu]`, so nx is u, ny is v and nz is 1.
+ */
 export function mapDims(parts: TissueSpectra): [number, number, number] {
   const shape = parts.maps.shape ?? []
   if (shape.length !== 4) throw new Error(`a maps part has 4 axes, got ${shape.length}`)
@@ -157,11 +160,11 @@ export function voxelSpectrum(spectrum: Spectrum, parts: TissueSpectra, voxel: [
   return { offsets: spectrum.offsets, z, asym: mtrAsym(spectrum.offsets, z) }
 }
 
-/** One axial slice of a CEST map: Z (or MTRasym) per voxel at one offset, NaN outside the object. */
+/** One slice (the z index of the maps) of a CEST map: Z (or MTRasym) per voxel at one offset, NaN outside the object. */
 export interface CestMap { nx: number; ny: number; values: Float32Array; range: [number, number] }
 
 /**
- * Z at one offset (or MTRasym at it) for every voxel of one axial slice.
+ * Z at one offset (or MTRasym at it) for every voxel of one slice of the maps.
  * @param spectrum - the run's reported spectrum.
  * @param parts - tissue parts.
  * @param slice - z index.
@@ -204,7 +207,7 @@ export function cestMap(spectrum: Spectrum, parts: TissueSpectra, slice: number,
 }
 
 /**
- * The slice with the most weight in the given tissues: a default slice through the brain.
+ * The slice (z index of the maps) with the most weight in the given tissues: a default slice through the brain of a whole-volume result.
  * @param parts - tissue parts.
  * @param tissues - indices of the tissues to weigh; all when empty.
  * @returns the z index.
@@ -226,6 +229,30 @@ export function busiestSlice(parts: TissueSpectra, tissues: number[]): number {
     }
   }
   return best
+}
+
+/**
+ * The largest box of a given aspect ratio that fits in an available box.
+ * @param avail - available width and height in pixels.
+ * @param aspect - width over height of the picture.
+ * @returns whole-pixel width and height.
+ */
+export function fitAspect(avail: { width: number; height: number }, aspect: number): { width: number; height: number } {
+  const width = Math.floor(Math.max(0, Math.min(avail.width, avail.height * aspect)))
+  return { width, height: Math.floor(width / aspect) }
+}
+
+/**
+ * The voxel of a map under a point of its canvas; row 0 of the map is drawn at the bottom.
+ * @param map - the map's grid size.
+ * @param point - pixel position inside the canvas.
+ * @param canvas - canvas size in pixels.
+ * @returns the `[x, y]` voxel, or undefined outside the canvas.
+ */
+export function voxelAtPoint(map: { nx: number; ny: number }, point: { x: number; y: number }, canvas: { width: number; height: number }): [number, number] | undefined {
+  const x = Math.floor(point.x / canvas.width * map.nx)
+  const y = map.ny - 1 - Math.floor(point.y / canvas.height * map.ny)
+  return x < 0 || y < 0 || x >= map.nx || y >= map.ny ? undefined : [x, y]
 }
 
 /** One plotted point: its pixel position, its values, and its index in acquisition order. */

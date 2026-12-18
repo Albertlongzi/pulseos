@@ -1,9 +1,9 @@
 /** The Simulation page body. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { ImageRunRecord, SimJob, SimRunRecord, SpectrumRunRecord } from '@pulseos/sim-protocol'
+import { describeSlice, SLICE_ORIENTATION_IDS, SLICE_ORIENTATIONS, type ImageRunRecord, type PhantomInfo, type SimJob, type SimRunRecord, type SliceOrientation, type SpectrumRunRecord } from '@pulseos/sim-protocol'
 import type { SimPanelState } from '../routes.ts'
-import { busiestSlice, cestMap, DARK, LIGHT, linePeak, mapDims, num, pixels, signalEnvelope, spectrumOf, spectrumTrace, voxelSpectrum, voxelWeights, type Palette, type PixelMode, type Spectrum, type SpectrumCurve, type TissueSpectra } from './draw.ts'
-import { defaultParams, paramChoices, phantomChoices, shownRun, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
+import { busiestSlice, cestMap, DARK, fitAspect, LIGHT, linePeak, mapDims, num, pixels, signalEnvelope, spectrumOf, spectrumTrace, voxelAtPoint, voxelSpectrum, voxelWeights, type Palette, type PixelMode, type Spectrum, type SpectrumCurve, type TissueSpectra } from './draw.ts'
+import { defaultParams, isVolume, NO_SLICE, paramChoices, phantomChoices, phantomInfo, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
 import type { SchemeSource } from './theme.ts'
 import styles from './panel.module.css'
 
@@ -138,14 +138,14 @@ export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
       {failure !== null && failure.error.kind !== 'unavailable' && (
         <div className={styles.bannerBad} role="alert" data-pulseos-sim-failed="">
           <span>Simulation of r{failure.rev} on {failure.phantom}{failure.params !== undefined && failure.params !== defaultParams(state!, failure.phantom, failure.engine) ? ` with ${failure.params}` : ''} {failure.error.kind === 'cancelled' ? 'was cancelled' : `failed (${failure.error.kind})`}: {failure.error.message}</span>
-          <button type="button" className={styles.linkButton} onClick={() => { void store.simulate({ rev: failure.rev, phantom: failure.phantom, engine: failure.engine, params: failure.params ?? null }) }}>Retry</button>
+          <button type="button" className={styles.linkButton} onClick={() => { void store.simulate({ rev: failure.rev, phantom: failure.phantom, engine: failure.engine, params: failure.params ?? null, ...slicePicks(failure.settings) }) }}>Retry</button>
         </div>
       )}
       {run !== null && wantedRev !== null && run.rev !== wantedRev && job === null && (
         <div className={styles.bannerInfo} data-pulseos-sim-stale="">
           <span className={styles.badge}>stale</span>
           {snap.viewerRev === null ? 'The sequence changed since this run' : 'The Sequence tab shows another revision than this run'} (r{run.rev} → r{wantedRev}).
-          <button type="button" className={styles.linkButton} onClick={() => { void store.simulate({ rev: wantedRev, phantom: run.phantom, engine: run.engine, params: run.params?.set ?? null }) }}>Simulate r{wantedRev}</button>
+          <button type="button" className={styles.linkButton} onClick={() => { void store.simulate({ rev: wantedRev, phantom: run.phantom, engine: run.engine, params: run.params?.set ?? null, ...slicePicks(run.settings) }) }}>Simulate r{wantedRev}</button>
         </div>
       )}
       {state === null || run === null
@@ -162,6 +162,7 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
   const phantoms = phantomChoices(state, engineId)
   const engine = state.engines.find(e => e.id === engineId)
   const phantom = snap.pick.phantom ?? engine?.defaultPhantom ?? state.defaults.phantom
+  const info = phantomInfo(state, engineId, phantom)
   const sets = paramChoices(state, phantom)
   const params = snap.pick.params ?? defaultParams(state, phantom, engineId) ?? ''
   const dot = engine?.status === 'ready' ? styles.ok : engine?.status === 'unavailable' ? styles.bad : engine?.status === 'starting' || engine?.status === 'setup' ? styles.chg : styles.faintDot
@@ -177,7 +178,7 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
       </label>
       <label className={styles.chipBox}>
         phantom
-        <select className={styles.select} aria-label="Phantom" value={phantom} onChange={(e) => { store.setPick({ phantom: e.target.value, params: null }) }}>
+        <select className={styles.select} aria-label="Phantom" value={phantom} onChange={(e) => { store.setPick({ phantom: e.target.value, params: null, ...NO_SLICE }) }}>
           {phantoms.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
         </select>
       </label>
@@ -194,16 +195,56 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
       </label>
       <label className={styles.chipBox} title={engine?.info ? `${engine.info.title} ${engine.info.engineVersion} · ${engine.info.device}${engine.info.gpu ? ` (${engine.info.gpu})` : ''} · ${engine.info.license}` : `${engineId}: ${engine?.status === 'setup' ? 'setting up (first run)' : engine?.status ?? 'unknown'} (starts on the first simulation)`}>
         <span className={`${styles.dot} ${dot}`} aria-label={`engine ${engine?.status ?? 'unknown'}`} />
-        <select className={styles.select} aria-label="Engine" value={engineId} onChange={(e) => { store.setPick({ engine: e.target.value, phantom: null, params: null }) }}>
+        <select className={styles.select} aria-label="Engine" value={engineId} onChange={(e) => { store.setPick({ engine: e.target.value, phantom: null, params: null, ...NO_SLICE }) }}>
           {state.engines.map(e => <option key={e.id} value={e.id}>{e.id}{e.info ? ` ${e.info.device}` : ''}</option>)}
         </select>
       </label>
+      {isVolume(info) && <SliceControls pick={snap.pick} phantom={info} store={store} />}
       <span className={styles.spacer} />
       <button type="button" className={styles.primary} disabled={latest === undefined || params === ''} onClick={() => { void store.simulate() }}
         title={busy ? 'Queue another simulation' : 'Simulate the chosen revision'}>
         ▶ Simulate
       </button>
     </div>
+  )
+}
+
+/** An empty number input is the engine's default. */
+const number = (value: string) => (value === '' ? null : Number(value))
+const mmOf = (metres: number) => Math.round(metres * 1e4) / 10
+
+/** Slice orientation, position and in-plane FOV of a 2D sequence on a 3D phantom; empty means the engine's default. */
+function SliceControls({ pick, phantom, store }: { pick: SimSnapshot['pick']; phantom: PhantomInfo; store: SimStore }) {
+  const orientation = pick.orientation ?? 'axial'
+  const { normal, inPlane } = SLICE_ORIENTATIONS[orientation]
+  const half = mmOf(phantom.fov[normal]) / 2
+  const extents = inPlane.map(axis => mmOf(phantom.fov[axis]))
+  return (
+    <>
+      <label className={styles.chipBox} title="Orientation of the slice a 2D sequence is simulated on">
+        slice
+        <select className={styles.select} aria-label="Slice orientation" value={orientation}
+          onChange={(e) => {
+            const next = e.target.value as SliceOrientation
+            const reach = mmOf(phantom.fov[SLICE_ORIENTATIONS[next].normal]) / 2
+            store.setPick({ orientation: next === 'axial' ? null : next, slice: pick.slice !== null && Math.abs(pick.slice) > reach ? null : pick.slice })
+          }}>
+          {SLICE_ORIENTATION_IDS.map(id => <option key={id} value={id}>{id}</option>)}
+        </select>
+      </label>
+      <label className={styles.chipBox} title={`Position of the slice from the phantom centre, ${-half} to ${half} mm; empty is the middle of the brain`}>
+        at
+        <input type="number" className={styles.number} aria-label="Slice position (mm)" placeholder="mid-brain" min={-half} max={half} step={1} value={pick.slice ?? ''}
+          onChange={(e) => { store.setPick({ slice: number(e.target.value) }) }} />
+        mm
+      </label>
+      <label className={styles.chipBox} title={`Side of the centred square in-plane region, up to ${extents.join(' × ')} mm; empty is the whole phantom`}>
+        FOV
+        <input type="number" className={styles.number} aria-label="Slice FOV (mm)" placeholder="full" min={1} max={Math.max(...extents)} step={1} value={pick.fov ?? ''}
+          onChange={(e) => { store.setPick({ fov: number(e.target.value) }) }} />
+        mm
+      </label>
+    </>
   )
 }
 
@@ -274,6 +315,7 @@ function Result({ run, state, snap, store, actions, palette }: { run: SimRunReco
           {run.params === undefined ? 'parameters not recorded' : `params ${run.params.set}${run.params.inline ? ' (inline)' : ''}`}
         </span>
         <span>{run.engine} {run.engineVersion} · {run.device}</span>
+        {run.slice !== undefined && <span data-pulseos-sim-slice="">{describeSlice(run.slice)}</span>}
         <span>{run.cached ? 'from cache' : timingText(run.timing)}</span>
         {run.kind === 'spectrum'
           ? <span>{run.spectrum.points} offsets · {num(run.spectrum.offsetRange[0])} to {num(run.spectrum.offsetRange[1])} ppm · {num(run.spectrum.b0)} T</span>
@@ -356,7 +398,7 @@ const PLOT = { left: 44, right: 16, top: 10, bottom: 30 }
 const nearestOffset = (spectrum: Spectrum, ppm: number) => [...spectrum.offsets.keys()].reduce((best, i) => (Math.abs(spectrum.offsets[i]! - ppm) < Math.abs(spectrum.offsets[best]! - ppm) ? i : best), 0)
 
 /**
- * One axial slice of a 3D phantom, coloured by each voxel's Z (or MTRasym) at one offset. Hovering a
+ * One slice of a 3D phantom (a result of one slice has no slice slider), coloured by each voxel's Z (or MTRasym) at one offset. Hovering a
  * voxel hands its own spectrum (its tissues' spectra mixed by their weights in it) to the plot.
  */
 function CestMapView({ run, store, palette, curve, onVoxel }: { run: SpectrumRunRecord; store: SimStore; palette: Palette; curve: SpectrumCurve; onVoxel: (voxel: HoveredVoxel | null) => void }) {
@@ -377,14 +419,17 @@ function CestMapView({ run, store, palette, curve, onVoxel }: { run: SpectrumRun
   const slice = Math.min(pickedSlice ?? defaultSlice, (dims?.[2] ?? 1) - 1)
   const offset = pickedOffset ?? (spectrum === undefined ? 0 : nearestOffset(spectrum, 3.5))
   const map = useMemo(() => (parts === undefined || spectrum === undefined ? undefined : cestMap(spectrum, parts, slice, offset, curve)), [parts, spectrum, slice, offset, curve])
-  const side = Math.max(0, Math.floor(Math.min(size.width, size.height) - 8))
+  // A slice is drawn at its physical aspect (coronal 216 x 180 mm is not square); a whole volume is axial, with square voxels.
+  const aspect = run.slice !== undefined ? run.slice.fov[0] / run.slice.fov[1] : dims === undefined ? 1 : dims[0] / dims[1]
+  const { width, height } = fitAspect({ width: size.width - 8, height: size.height - 8 }, aspect)
+  const oneSlice = dims?.[2] === 1
   useEffect(() => {
     const element = canvas.current
-    if (element === null || side === 0) return
-    const g = prepareCanvas(element, side, side)
+    if (element === null || width === 0 || height === 0) return
+    const g = prepareCanvas(element, width, height)
     if (g === null) return
     g.fillStyle = palette.bg
-    g.fillRect(0, 0, side, side)
+    g.fillRect(0, 0, width, height)
     if (map === undefined) return
     const [low, high] = map.range
     const rgba = new Uint8ClampedArray(map.nx * map.ny * 4)
@@ -406,8 +451,8 @@ function CestMapView({ run, store, palette, curve, onVoxel }: { run: SpectrumRun
     bitmap.height = map.ny
     bitmap.getContext('2d')!.putImageData(new ImageData(rgba, map.nx, map.ny), 0, 0)
     g.imageSmoothingEnabled = false
-    g.drawImage(bitmap, 0, 0, side, side)
-  }, [map, side, palette])
+    g.drawImage(bitmap, 0, 0, width, height)
+  }, [map, width, height, palette])
   const what = curve === 'z' ? 'Z' : 'MTRasym'
   const ppm = spectrum?.offsets[offset]
   const sorted = spectrum === undefined ? [] : [...spectrum.offsets.keys()].toSorted((a, b) => spectrum.offsets[b]! - spectrum.offsets[a]!)
@@ -420,24 +465,26 @@ function CestMapView({ run, store, palette, curve, onVoxel }: { run: SpectrumRun
             {sorted.map(i => <option key={i} value={i}>{num(spectrum!.offsets[i]!)} ppm</option>)}
           </select>
         </label>
-        <label className={styles.chipBox}>
-          slice
-          <input type="range" aria-label="Slice" min={0} max={Math.max(0, (dims?.[2] ?? 1) - 1)} value={slice} disabled={dims === undefined}
-            onChange={(e) => { setSlice(Number(e.target.value)) }} />
-          <span className={styles.mono}>{slice + 1}/{dims?.[2] ?? 1}</span>
-        </label>
+        {!oneSlice && (
+          <label className={styles.chipBox}>
+            slice
+            <input type="range" aria-label="Slice" min={0} max={Math.max(0, (dims?.[2] ?? 1) - 1)} value={slice} disabled={dims === undefined}
+              onChange={(e) => { setSlice(Number(e.target.value)) }} />
+            <span className={styles.mono}>{slice + 1}/{dims?.[2] ?? 1}</span>
+          </label>
+        )}
         {map !== undefined && <span className={`${styles.mono} ${styles.muted}`}>{what} {curve === 'z' ? num(map.range[0]) : asPercent(map.range[0])} – {curve === 'z' ? num(map.range[1]) : asPercent(map.range[1])}</span>}
       </div>
       <div className={styles.canvasBox} ref={box}>
         <canvas
-          ref={canvas} role="img" aria-label={`Simulated ${what} map at ${ppm === undefined ? '?' : num(ppm)} ppm, slice ${slice + 1}, r${run.rev}, ${run.phantom}`}
+          ref={canvas} role="img" aria-label={`Simulated ${what} map at ${ppm === undefined ? '?' : num(ppm)} ppm, ${oneSlice && run.slice !== undefined ? `${run.slice.orientation} slice` : `slice ${slice + 1}`}, r${run.rev}, ${run.phantom}`}
           data-loaded={map === undefined ? 'false' : 'true'}
           onMouseMove={(e) => {
-            if (map === undefined || parts === undefined || spectrum === undefined || side === 0) return
+            if (map === undefined || parts === undefined || spectrum === undefined || width === 0 || height === 0) return
             const rect = e.currentTarget.getBoundingClientRect()
-            const x = Math.floor((e.clientX - rect.left) / side * map.nx)
-            const y = map.ny - 1 - Math.floor((e.clientY - rect.top) / side * map.ny)
-            if (x < 0 || y < 0 || x >= map.nx || y >= map.ny) return
+            const voxel = voxelAtPoint(map, { x: e.clientX - rect.left, y: e.clientY - rect.top }, { width, height })
+            if (voxel === undefined) return
+            const [x, y] = voxel
             const at: [number, number, number] = [x, y, slice]
             const weights = voxelWeights(parts, at)
             const total = weights.reduce((a, b) => a + b, 0)

@@ -19,6 +19,9 @@
 .toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
 .chipBox { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--bg); color: var(--muted); font: 12px var(--mono); }
 .select { background: transparent; color: var(--text); border: none; font: 12px var(--mono); max-width: 150px; text-overflow: ellipsis; }
+.number { width: 64px; background: transparent; color: var(--text); border: none; border-bottom: 1px solid var(--line2); font: 12px var(--mono); text-align: right; }
+.number::placeholder { color: var(--faint); }
+.root input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .select option { background: var(--panel); color: var(--text); }
 .segmented { display: inline-flex; border: 1px solid var(--line2); border-radius: var(--r); overflow: hidden; }
 .segmented button { height: 26px; padding: 0 9px; border: none; border-right: 1px solid var(--line2); background: var(--bg); color: var(--muted); cursor: pointer; }

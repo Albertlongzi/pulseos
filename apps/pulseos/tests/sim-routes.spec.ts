@@ -1,8 +1,8 @@
-/** The run route's query parameters: what reaches `sim.run` as settings, and the 400 for a bad value. */
+/** The simulation panel's host (viewer package, run here because its own tests are browser-side): the run route's query parameters: what reaches `sim.run` as settings, and the 400 for a bad value. */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { SimRequest } from '@pulseos/sim-service'
-import { apply, SIM_RUN_PATH } from '../src/index.ts'
+import type { SimRequest } from '../../../packages/sim/service/src/index.ts'
+import { apply, SIM_RUN_PATH } from '../../../packages/sim/viewer/src/index.ts'
 
 let post: (query: string) => Promise<Response>
 let requests: SimRequest[]
