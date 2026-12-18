@@ -2,7 +2,7 @@
 Error: no sequence has been built in this session yet.
 
 ## seq_build
-Built r1 (init, model): initial 2D GRE build; timing OK. Duration 640 ms, 320 blocks.
+Built r1 (init, model): initial 2D GRE build; timing OK. Sequence gre2d (main), duration 640 ms, 320 blocks.
 Timing check: OK (pypulseq check_timing found no errors).
 
 ## sim_summary (error)
@@ -19,7 +19,7 @@ Mean signal per tissue (brightest first, relative to the brightest): fat-like 0.
 Largest contrast: fat-like/csf-like = 6.07.
 
 ## seq_set_params
-Built r2 (param, model): flip 15 -> 30 deg; timing OK. Duration 640 ms, 320 blocks.
+Built r2 (param, model): flip 15 -> 30 deg; timing OK. Sequence gre2d (main), duration 640 ms, 320 blocks.
 Parameter changes: gre2d:param.flip_angle 15 -> 30 deg.
 Roles: gre2d:excitation changed.
 Timing check: OK (pypulseq check_timing found no errors).

@@ -1,10 +1,15 @@
-/** Per-session viewer state shared by the viewer tab and the reference chips. */
+/**
+ * Per-session viewer state shared by the viewer tab and the reference chips. The viewer follows the
+ * session's active sequence: when it changes (here, in chat or in another tab), the shown revision,
+ * selection and view reset to the new sequence's latest revision.
+ */
 import {
-  parseElementId, resolve, resolveBetween, ElementIdError, formatElementId,
+  parseElementId, resolve, resolveBetween, ElementIdError, formatElementId, sequenceOf,
   type Channel, type NavigateRecord, type SequenceModel, type SequenceTemplate,
 } from '@pulseos/seq-protocol'
 import {
-  BUILD_PATH, MAX_SEQ_FILE_BYTES, MODEL_PATH, READ_PATH, RECIPE_PATH, SEQ_PATH, STATE_PATH, TEMPLATES_PATH, type ReadResult, type ViewerState,
+  BUILD_PATH, MAX_SEQ_FILE_BYTES, MODEL_PATH, READ_PATH, RECIPE_PATH, SEQ_PATH, SEQUENCES_PATH, STATE_PATH, TEMPLATES_PATH,
+  type ReadResult, type SequenceStart, type ViewerState,
 } from '../routes.ts'
 import { clampView, SequenceIndex, type Viewport } from './geometry.ts'
 
@@ -98,11 +103,13 @@ export function defaultView(model: SequenceModel, index: SequenceIndex): Viewpor
 export class ViewerStore {
   private snapshot: ViewerSnapshot = INITIAL
   private readonly listeners = new Set<() => void>()
-  private readonly models = new Map<number, Promise<SequenceModel>>()
-  private readonly settled = new Map<number, SequenceModel>()
+  /** Models by `<sequence>/<rev>`. */
+  private readonly models = new Map<string, Promise<SequenceModel>>()
+  private readonly settled = new Map<string, SequenceModel>()
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
   private pollTimer: ReturnType<typeof setInterval> | undefined
   private inflight: Promise<void> | undefined
+  private stale = false
   private disposed = false
 
   constructor(readonly sessionId: string) {}
@@ -134,7 +141,18 @@ export class ViewerStore {
 
   /** Reload the revision list and, when the shown revision changed, its model. */
   refresh(): Promise<void> {
-    this.inflight ??= this.load().finally(() => { this.inflight = undefined })
+    // A refresh requested during a load runs another load after it, so a caller that changed
+    // host state (created or switched a sequence) never settles on a response from before the change.
+    if (this.inflight !== undefined) {
+      this.stale = true
+      return this.inflight
+    }
+    this.inflight = (async () => {
+      do {
+        this.stale = false
+        await this.load()
+      } while (this.stale && !this.disposed)
+    })().finally(() => { this.inflight = undefined })
     return this.inflight
   }
 
@@ -148,29 +166,44 @@ export class ViewerStore {
       return
     }
     if (this.disposed) return
-    const previousLatest = this.snapshot.state?.revisions.at(-1)?.rev ?? null
-    this.set({ state, status: 'ready', error: null })
+    const switched = this.snapshot.state !== null && this.snapshot.state.sequence !== state.sequence
+    const previousLatest = switched ? null : this.snapshot.state?.revisions.at(-1)?.rev ?? null
+    this.set(switched
+      ? { state, status: 'ready', error: null, pinnedRev: null, shownRev: null, model: null, index: null, view: null, selection: null, hover: null, recipe: null, flash: null }
+      : { state, status: 'ready', error: null })
     clearInterval(this.pollTimer)
     if (state.building) this.pollTimer = setInterval(() => { void this.refresh() }, 1000)
     const latest = state.revisions.at(-1)?.rev ?? null
     const target = this.snapshot.pinnedRev ?? latest
     if (target !== null && target !== this.snapshot.shownRev && this.snapshot.file === null) await this.show(target, previousLatest !== null && latest !== previousLatest && this.snapshot.pinnedRev === null)
-    if (latest !== previousLatest) this.set({ chips: this.snapshot.chips + 1 })
+    if (latest !== previousLatest || switched) this.set({ chips: this.snapshot.chips + 1 })
   }
 
-  /** Model of one revision, cached; rejects when the host cannot provide it. */
+  /** ID of the sequence the viewer shows (the session's active sequence), or null before the first load. */
+  get sequence(): string | null {
+    return this.snapshot.state?.sequence ?? null
+  }
+
+  private params(extra: Record<string, string | number> = {}): Record<string, string | number> {
+    const sequence = this.sequence
+    return { sessionId: this.sessionId, ...(sequence === null ? {} : { sequence }), ...extra }
+  }
+
+  /** Model of one revision of the shown sequence, cached; rejects when the host cannot provide it. */
   model(rev: number): Promise<SequenceModel> {
-    let pending = this.models.get(rev)
+    const key = `${this.sequence}/${rev}`
+    let pending = this.models.get(key)
     if (pending === undefined) {
-      pending = getJson<SequenceModel>(api(MODEL_PATH, { sessionId: this.sessionId, rev }))
-      pending.then(model => { this.settled.set(rev, model); this.set({ chips: this.snapshot.chips + 1 }) }, () => { this.models.delete(rev) })
-      this.models.set(rev, pending)
+      pending = getJson<SequenceModel>(api(MODEL_PATH, this.params({ rev })))
+      pending.then(model => { this.settled.set(key, model); this.set({ chips: this.snapshot.chips + 1 }) }, () => { this.models.delete(key) })
+      this.models.set(key, pending)
     }
     return pending
   }
 
   private async show(rev: number, live: boolean): Promise<void> {
     const old = this.snapshot.model
+    const sequence = this.sequence
     let model: SequenceModel
     try {
       model = await this.model(rev)
@@ -178,7 +211,8 @@ export class ViewerStore {
       this.set({ toast: `Could not load r${rev}: ${(error as Error).message}` })
       return
     }
-    if (this.disposed) return
+    // The active sequence changed while the model loaded; the newer load shows its own revision.
+    if (this.disposed || this.sequence !== sequence) return
     if (this.snapshot.file !== null) return // closeFile() shows the session's sequence again
     const index = new SequenceIndex(model)
     // Keep the window across revisions of one sequence; a different sequence (another template or
@@ -208,6 +242,7 @@ export class ViewerStore {
   async navigate(record: NavigateRecord): Promise<void> {
     this.closeFile()
     await this.refresh()
+    if (sequenceOf(record) !== this.sequence) return
     const latest = this.snapshot.state?.revisions.at(-1)?.rev ?? null
     if (latest === null || this.disposed) return
     const pinned = record.rev === latest ? null : record.rev
@@ -292,7 +327,7 @@ export class ViewerStore {
   async loadRecipe(rev: number): Promise<void> {
     if (this.snapshot.recipe?.rev === rev) return
     try {
-      const recipe = await getJson<{ rev: number; source: string }>(api(RECIPE_PATH, { sessionId: this.sessionId, rev }))
+      const recipe = await getJson<{ rev: number; source: string }>(api(RECIPE_PATH, this.params({ rev })))
       this.set({ recipe: { rev, source: recipe.source } })
     } catch (error) {
       this.set({ toast: `Could not load the recipe of r${rev}: ${(error as Error).message}` })
@@ -300,7 +335,55 @@ export class ViewerStore {
   }
 
   seqUrl(rev: number): string {
-    return api(SEQ_PATH, { sessionId: this.sessionId, rev })
+    return api(SEQ_PATH, this.params({ rev }))
+  }
+
+  /**
+   * Create a sequence and make it active.
+   * @param title - display title.
+   * @param start - empty, the bundled default recipe, or a copy of the active sequence's latest revision.
+   * @returns true when the sequence was created (a failed first build still creates it).
+   */
+  async createSequence(title: string, start: SequenceStart): Promise<boolean> {
+    if (start !== 'empty') this.set({ state: this.snapshot.state === null ? null : { ...this.snapshot.state, building: true } })
+    return await this.sequenceOp({ op: 'create', title, start })
+  }
+
+  /** Make a sequence active. */
+  selectSequence(id: string): Promise<boolean> {
+    return this.sequenceOp({ op: 'select', sequence: id })
+  }
+
+  /** Change a sequence's title. */
+  renameSequence(id: string, title: string): Promise<boolean> {
+    return this.sequenceOp({ op: 'rename', sequence: id, title })
+  }
+
+  /** Remove a sequence from the session's list. */
+  deleteSequence(id: string): Promise<boolean> {
+    return this.sequenceOp({ op: 'delete', sequence: id })
+  }
+
+  private async sequenceOp(params: Record<string, string>): Promise<boolean> {
+    // Switching sequences leaves a read-only .seq file view; renaming keeps it.
+    if (params.op !== 'rename') this.closeFile()
+    try {
+      const response = await fetch(api(SEQUENCES_PATH, { sessionId: this.sessionId, ...params }), { method: 'POST', credentials: 'same-origin' })
+      if (response.ok || response.status === 422) return true
+      let message = `HTTP ${response.status}`
+      try {
+        message = ((await response.json()) as { error?: string }).error ?? message
+      } catch {
+        // The body was not JSON; keep the status line.
+      }
+      this.set({ toast: message })
+      return false
+    } catch (error) {
+      this.set({ toast: `Request failed: ${(error as Error).message}` })
+      return false
+    } finally {
+      await this.refresh()
+    }
   }
 
   async buildDefault(): Promise<void> {
@@ -332,7 +415,7 @@ export class ViewerStore {
   private async requestBuild(params: Record<string, string>): Promise<void> {
     this.set({ state: this.snapshot.state === null ? null : { ...this.snapshot.state, building: true } })
     try {
-      const response = await fetch(api(BUILD_PATH, params), { method: 'POST', credentials: 'same-origin' })
+      const response = await fetch(api(BUILD_PATH, this.params(params)), { method: 'POST', credentials: 'same-origin' })
       if (!response.ok && response.status !== 422) {
         let message = `HTTP ${response.status}`
         try {
@@ -408,8 +491,8 @@ export class ViewerStore {
     if (latest === null) return { status: 'unresolved', channel: null, rev, latest, detail: 'no sequence has been built yet' }
     const own = rev ?? latest
     if (!this.snapshot.state!.revisions.some(r => r.rev === own)) return { status: 'unresolved', channel: null, rev, latest, detail: `there is no revision r${own}` }
-    const ownModel = this.settled.get(own)
-    const latestModel = this.settled.get(latest)
+    const ownModel = this.settled.get(`${this.sequence}/${own}`)
+    const latestModel = this.settled.get(`${this.sequence}/${latest}`)
     if (ownModel === undefined || latestModel === undefined) {
       if (ownModel === undefined) void this.model(own).catch(() => undefined)
       if (latestModel === undefined) void this.model(latest).catch(() => undefined)

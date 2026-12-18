@@ -113,10 +113,10 @@ export function apply(ctx: Context): void {
   const publish = (sessionId: string, store: ViewerStore) => {
     const { shownRev, state } = store.getSnapshot()
     const seq = state?.revisions.find(r => r.rev === shownRev)?.seq
-    if (shownRev === null || seq === undefined) return
+    if (state === null || shownRev === null || seq === undefined) return
     const before = shown.get(sessionId)
-    if (before?.rev === shownRev && before.seq === seq) return
-    shown.set(sessionId, { rev: shownRev, seq })
+    if (before?.rev === shownRev && before.seq === seq && before.sequence === state.sequence) return
+    shown.set(sessionId, { sequence: state.sequence, rev: shownRev, seq })
     for (const listener of shownListeners) listener(sessionId)
   }
 
