@@ -84,6 +84,17 @@ export function changedIds(older: SequenceModel, newer: SequenceModel): Set<stri
   return ids
 }
 
+/**
+ * The window a newly shown sequence opens with: its first two repetitions, or all of it.
+ * @param model - the sequence model.
+ * @param index - its index.
+ * @returns the window.
+ */
+export function defaultView(model: SequenceModel, index: SequenceIndex): Viewport {
+  const first = index.repetitions[0]
+  return clampView({ t0: 0, t1: first === undefined ? model.duration : Math.min(model.duration, index.repetitions[1]?.end ?? first.end) }, model.duration)
+}
+
 export class ViewerStore {
   private snapshot: ViewerSnapshot = INITIAL
   private readonly listeners = new Set<() => void>()
@@ -170,9 +181,10 @@ export class ViewerStore {
     if (this.disposed) return
     if (this.snapshot.file !== null) return // closeFile() shows the session's sequence again
     const index = new SequenceIndex(model)
-    const firstRep = index.repetitions[0]
-    const view = this.snapshot.view === null
-      ? clampView({ t0: 0, t1: firstRep === undefined ? model.duration : Math.min(model.duration, (index.repetitions[1]?.end ?? firstRep.end)) }, model.duration)
+    // Keep the window across revisions of one sequence; a different sequence (another template or
+    // recipe) gets its own default window, since the old one is in the wrong time scale.
+    const view = this.snapshot.view === null || old === null || old.seq !== model.seq
+      ? defaultView(model, index)
       : clampView(this.snapshot.view, model.duration)
     let selection = this.snapshot.selection
     let toast = this.snapshot.toast
@@ -365,8 +377,7 @@ export class ViewerStore {
       return
     }
     const index = new SequenceIndex(result.model)
-    const first = index.repetitions[0]
-    const view = clampView({ t0: 0, t1: first === undefined ? result.model.duration : Math.min(result.model.duration, index.repetitions[1]?.end ?? first.end) }, result.model.duration)
+    const view = defaultView(result.model, index)
     this.set({ file: { name: result.name, status: 'shown' }, model: result.model, index, view, shownRev: null, selection: null, hover: null, flash: null })
   }
 
